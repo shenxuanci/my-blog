@@ -383,3 +383,7 @@
     transition: none !important;
   }
 }
+.comments-readonly #comments .tk-submit,
+.comments-readonly #comments .tk-action {
+  display: none !important;
+}

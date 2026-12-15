@@ -44,7 +44,7 @@ function sendError(res, error, fallbackStatus = 500) {
   if (error?.retryAfter) res.setHeader('Retry-After', String(error.retryAfter));
   return sendJson(res, error?.status || fallbackStatus, {
     success: false,
-    error: error?.message || 'Request failed'
+    error: (error?.status || fallbackStatus < 500) && error?.message || 'Request failed'
   });
 }
 
@@ -149,10 +149,27 @@ function requireAdminScope(req, now = Date.now()) {
   return requireAdminSession(req, now, 'admin');
 }
 
+function checkAdminOrigin(req) {
+  const headers = req.headers || {};
+  const origin = headers.origin;
+  // CLI clients omit Origin. Browsers must stay on the same HTTPS host.
+  if (headers['sec-fetch-site'] && !['same-origin', 'none'].includes(headers['sec-fetch-site'])) {
+    throw createHttpError(403, 'Cross-origin admin request denied');
+  }
+  if (origin !== undefined) {
+    const host = headers.host;
+    const local = process.env.VERCEL !== '1' && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+    if (!host || (origin !== 'https://' + host && !(local && origin === 'http://' + host))) {
+      throw createHttpError(403, 'Cross-origin admin request denied');
+    }
+  }
+}
+
 // 写接口的统一入口：带了 Authorization 就走受限流的 Bearer（留给脚本/CLI），
 // 否则走 HttpOnly 的 admin 会话 cookie（浏览器后台用，JS 读不到、8 小时过期）。
 // 后台页因此不再需要把明文主口令留在内存里。
 function requireAdminWrite(req, now = Date.now()) {
+  checkAdminOrigin(req);
   if (req.headers?.authorization) return requireAdmin(req);
   return requireAdminScope(req, now);
 }
@@ -176,6 +193,24 @@ function encodePath(filePath) {
   return filePath.split('/').map(encodeURIComponent).join('/');
 }
 
+async function fetchGitHub(url, options) {
+  try {
+    const response = await fetch(url, {
+      ...options, redirect: 'error', signal: AbortSignal.timeout(12000)
+    });
+    return { response, text: await response.text() };
+  } catch {
+    throw createHttpError(502, 'GitHub 请求未完成，请刷新核对后再操作');
+  }
+}
+
+function githubFailure(status) {
+  if (status === 401 || status === 403) {
+    return createHttpError(502, 'GitHub 拒绝了仓库请求，请检查发布权限或配额');
+  }
+  return createHttpError(status, `GitHub request failed: ${status}`);
+}
+
 async function githubRequest(filePath, options = {}) {
   const { token, owner, repo, branch } = repoConfig();
   const method = options.method || 'GET';
@@ -185,7 +220,7 @@ async function githubRequest(filePath, options = {}) {
     url.searchParams.set('ref', branch);
   }
 
-  const response = await fetch(url, {
+  const { response, text } = await fetchGitHub(url, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -197,7 +232,6 @@ async function githubRequest(filePath, options = {}) {
     body: options.body ? JSON.stringify({ ...options.body, branch }) : undefined
   });
 
-  const text = await response.text();
   let data = null;
   if (text) {
     try {
@@ -209,8 +243,7 @@ async function githubRequest(filePath, options = {}) {
   }
 
   if (!response.ok) {
-    const message = data?.message || `GitHub request failed: ${response.status}`;
-    throw createHttpError(response.status, message);
+    throw githubFailure(response.status);
   }
 
   if (text && data === null) {
@@ -222,7 +255,7 @@ async function githubRequest(filePath, options = {}) {
 
 async function githubApiRequest(endpoint, options = {}) {
   const { token, owner, repo } = repoConfig();
-  const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/${endpoint}`, {
+  const { response, text } = await fetchGitHub(`https://api.github.com/repos/${owner}/${repo}/${endpoint}`, {
     method: options.method || 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -233,13 +266,12 @@ async function githubApiRequest(endpoint, options = {}) {
     },
     body: options.body ? JSON.stringify(options.body) : undefined
   });
-  const text = await response.text();
   let data = null;
   if (text) {
     try { data = JSON.parse(text); } catch { data = null; }
   }
   if (!response.ok) {
-    throw createHttpError(response.status, data?.message || `GitHub request failed: ${response.status}`);
+    throw githubFailure(response.status);
   }
   if (text && data === null) throw createHttpError(502, 'GitHub returned a non-JSON response');
   return data;
@@ -315,6 +347,14 @@ function assertJsonBodySize(value, maxBytes) {
 }
 
 async function readJsonBody(req, maxBytes = DEFAULT_JSON_BODY_BYTES) {
+  const body = await readBodyValue(req, maxBytes);
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Buffer.isBuffer(body)) {
+    throw createHttpError(400, 'Expected a JSON object');
+  }
+  return body;
+}
+
+async function readBodyValue(req, maxBytes) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
     throw new TypeError('maxBytes must be a positive safe integer');
   }
@@ -327,6 +367,7 @@ async function readJsonBody(req, maxBytes = DEFAULT_JSON_BODY_BYTES) {
     return parseJsonBody(req.body);
   }
 
+  if (req.body !== undefined) throw createHttpError(400, 'Expected a JSON object');
   const chunks = [];
   let totalBytes = 0;
   for await (const chunk of req) {
@@ -782,6 +823,7 @@ async function readCoverMap() {
 }
 
 module.exports = {
+  checkAdminOrigin,
   POSTS_DIR,
   MAX_EDITABLE_FILE_BYTES,
   setCors,

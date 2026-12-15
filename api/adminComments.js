@@ -117,7 +117,11 @@ async function handlePatch(body) {
     throw createHttpError(400, 'Replies cannot be pinned');
   }
   const result = await callTwikoo('COMMENT_SET_FOR_ADMIN', { id, set: ACTIONS[action] });
-  if (!Number.isSafeInteger(result.updated) || result.updated < 1) {
+  // Twikoo Vercel returns MongoDB's UpdateResult instead of a numeric count.
+  const update = result.updated;
+  const changed = update?.acknowledged === true && update.matchedCount === 1 &&
+    update.modifiedCount === 1 && (update.upsertedCount ?? 0) === 0;
+  if (update !== 1 && !changed) {
     throw createHttpError(502, 'Twikoo returned an invalid moderation result');
   }
   return { id, action };
@@ -136,12 +140,67 @@ async function handleDelete(body) {
   return { id };
 }
 
+function reviewWords(value, status) {
+  if (typeof value !== 'string' || value.length > 8000 || /[\r\n\0]/.test(value)) {
+    throw createHttpError(status, '待审词格式异常或超过 8000 字符');
+  }
+  return [...new Set(value.split(',').map(word => word.trim()).filter(Boolean))];
+}
+
+async function readProtection() {
+  const { config, commentPolicy } = await callTwikoo('GET_CONFIG_FOR_ADMIN');
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw createHttpError(502, '无法读取评论防护配置');
+  }
+  // Never forward the Twikoo admin response. It contains credentials.
+  const summary = commentPolicy === 'aoiblog-v1' && typeof config.turnstileConfigured === 'boolean';
+  const hasKey = key => typeof key === 'string' && !!key.trim();
+  return {
+    words: reviewWords(config.FORBIDDEN_WORDS ?? '', 502),
+    turnstileConfigured: summary ? config.turnstileConfigured : config.CAPTCHA_PROVIDER === 'Turnstile' &&
+      hasKey(config.TURNSTILE_SITE_KEY) && hasKey(config.TURNSTILE_SECRET_KEY),
+    policyInstalled: commentPolicy === 'aoiblog-v1',
+    manualReview: summary ? config.manualReview === true : config.AKISMET_KEY === 'MANUAL_REVIEW'
+  };
+}
+
+async function saveProtection(body) {
+  if (!body || Object.keys(body).sort().join(',') !== 'previous,words' ||
+      ![body.words, body.previous].every(list => Array.isArray(list) &&
+        list.every(word => typeof word === 'string' && !word.includes(',')))) {
+    throw createHttpError(400, '仅支持修改待审词，每行一个，不能包含英文逗号');
+  }
+  const words = reviewWords(body.words.join(','), 400);
+  const current = await readProtection();
+  const target = words.join(',');
+  if (current.words.join(',') === target) return current;
+  if (current.words.join(',') !== body.previous.join(',')) {
+    throw createHttpError(409, '待审词已变更，请重新加载后再编辑');
+  }
+  await callTwikoo('SET_CONFIG', { previousWords: current.words.join(','), config: { FORBIDDEN_WORDS: target } });
+  // Stock 1.7.4 can acknowledge before MongoDB finishes. Never retry the write.
+  for (const delay of [0, 200, 500]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    const saved = await readProtection();
+    if (saved.words.join(',') === target) return saved;
+  }
+  throw createHttpError(502, '尚未确认保存结果，请重新加载核对');
+}
+
 async function handler(req, res) {
   setCors(res);
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   try {
     requireAdminWrite(req);
+    if (req.query?.view === 'protection') {
+      if (req.method === 'GET' || req.method === 'PATCH') {
+        const data = req.method === 'GET' ? await readProtection()
+          : await saveProtection(await readJsonBody(req, 65536));
+        return sendJson(res, 200, { success: true, data });
+      }
+      throw createHttpError(405, 'Method not allowed');
+    }
     if (req.method === 'POST') {
       const body = await readJsonBody(req);
       return sendJson(res, 200, { success: true, data: await listComments(validateListRequest(body)) });

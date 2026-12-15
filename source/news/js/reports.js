@@ -88,26 +88,6 @@ function relatedLinks(item) {
   }).join("")}</ul></section>`;
 }
 
-export function actionButtons(item, options = {}) {
-  const { personal = false, date = "", type = "news" } = options;
-  if (!personal) return "";
-  const ref = escapeHtml(item.id); const event = item.event_id;
-  // 渲染层的不变式：进入 HTML 的插值一律过 escapeHtml，没有例外。
-  // date/type 目前由管线与路由产生，但「因为上游可信所以这里可以不转义」是一条
-  // 只要上游变一次就会破的规则，不如让它扫一眼就能确认。
-  const safeDate = escapeHtml(date); const safeType = escapeHtml(type);
-  const key = `${date}:${item.id}`; const state = options;
-  const readLater = Boolean(state.readLater?.[key]); const favorite = Boolean(state.favorites?.[key]); const liked = Boolean(state.liked?.[key]); const tracked = Boolean(event && state.tracked?.[event]);
-  const readLaterButton = `<button type="button" class="act ${readLater ? "done" : ""}" data-action="read-later" data-ref="${ref}" data-date="${safeDate}" data-type="${safeType}">${readLater ? "✓ 已收" : "⏳ 稍后读"}</button>`;
-  const favoriteButton = `<button type="button" class="act ${favorite ? "done" : ""}" data-action="favorite" data-ref="${ref}" data-date="${safeDate}" data-type="${safeType}">${favorite ? "★ 已藏" : "⭐ 收藏"}</button>`;
-  const newsMenu = type === "news" ? `<button type="button" class="act ${liked ? "done" : ""}" data-action="like" data-ref="${ref}" data-date="${safeDate}">${liked ? "👍 已记录" : "👍 更多类似"}</button>${event ? `<button type="button" class="act ${tracked ? "done" : ""}" data-action="track" data-ref="${ref}" data-event="${escapeHtml(event)}" data-date="${safeDate}">${tracked ? "📌 追踪中" : "📌 追踪"}</button>` : ""}<button type="button" class="act" data-action="source" data-ref="${ref}" data-date="${safeDate}">🚫 来源</button>` : "";
-  return `<div class="acts" aria-label="个人操作">
-    ${type === "news" ? `<button type="button" class="act" data-action="not-interested" data-ref="${ref}" data-date="${safeDate}">✕ 不感兴趣</button>` : ""}
-    ${favoriteButton}
-    <details class="action-overflow"><summary class="act" aria-label="更多操作">⋯</summary><div class="action-menu">${readLaterButton}${newsMenu}</div></details>
-  </div><div class="fb-panel" aria-live="polite"></div>`;
-}
-
 function continuationLink(item, enabled = true) {
   if (!enabled) return "";
   if (item.trusted_continuation !== true || !Number.isInteger(item.day_count) || item.day_count < 2 || !Array.isArray(item.history) || !item.history.length) return "";
@@ -128,7 +108,7 @@ export function dailyCard(item, date, options = {}) {
     <h3><a href="${routeUrl({ view: "detail", date, type: "news", item: item.id })}" data-route>${escapeHtml(item.title)}</a></h3>
     ${item.summary ? `<p class="sum">${escapeHtml(item.summary)}</p>` : ""}
     ${trajectoryEnabled && item.watch ? `<div class="kv watch"><b>走向：</b>${escapeHtml(item.watch)}</div>` : ""}
-    <div class="srcs">${sourceLinks(item)}</div>${actionButtons(item, { ...options, date, type: "news" })}
+    <div class="srcs">${sourceLinks(item)}</div>
   </article>`;
 }
 
@@ -169,7 +149,7 @@ function contentCard(item, type, date, options) {
     ${contentType}
     <h3>${detail ? `<a href="${detail}" data-route>${escapeHtml(title)}</a>` : escapeHtml(title)}</h3>
     ${item.summary || item.brief || item.why_hot ? `<p>${escapeHtml(item.summary || item.brief || item.why_hot)}</p>` : ""}${item.why || item.takeaway || (type === "opinion" && item.mechanism) ? `<div class="kv why"><b>${type === "opinion" ? "传播机制" : "值得读"}：</b>${escapeHtml(item.why || item.takeaway || item.mechanism)}</div>` : ""}
-    <div class="srcs">${sourceLinks(item)}</div>${type !== "opinion" ? actionButtons(item, { ...options, date, type }) : ""}
+    <div class="srcs">${sourceLinks(item)}</div>
   </article>`;
 }
 
@@ -178,7 +158,7 @@ export function collectionCard(item, type, date, options = {}) {
 }
 
 function trackingCard(item, date, options) {
-  return `<article class="trk"><div class="trk-top"><h3>${escapeHtml(item.title)}</h3>${options.personal ? `<button type="button" class="act" data-action="untrack" data-event="${escapeHtml(item.event_id)}" data-date="${escapeHtml(date)}">取消追踪</button>` : ""}</div><div class="trk-hist">${(item.history || []).map((row) => `<p><a href="${routeUrl({ view: "reports", period: "day", date: row.date })}" data-route>${escapeHtml(row.date)}</a> ${escapeHtml(row.summary)}</p>`).join("") || "暂无进展"}</div></article>`;
+  return `<article class="trk"><div class="trk-top"><h3>${escapeHtml(item.title)}</h3></div><div class="trk-hist">${(item.history || []).map((row) => `<p><a href="${routeUrl({ view: "reports", period: "day", date: row.date })}" data-route>${escapeHtml(row.date)}</a> ${escapeHtml(row.summary)}</p>`).join("") || "暂无进展"}</div></article>`;
 }
 
 function moreCard(item, date) {
@@ -191,22 +171,17 @@ function renderMissRow(entry, { showDate = false } = {}) {
   const content = entry.url
     ? `<a href="${safeUrl(entry.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(entry.title || entry.url)}</a>`
     : `<span>${escapeHtml(entry.title || "")}</span>`;
-  return `<div class="miss-row">${showDate ? `<time datetime="${escapeHtml(entry.date)}">${escapeHtml(entry.date)}</time>` : ""}<span class="tag">${escapeHtml(label)}</span>${content}<button type="button" class="act" data-action="remove-miss" data-id="${escapeHtml(entry.id)}">撤销</button></div>`;
+  return `<div class="miss-row">${showDate ? `<time datetime="${escapeHtml(entry.date)}">${escapeHtml(entry.date)}</time>` : ""}<span class="tag">${escapeHtml(label)}</span>${content}</div>`;
 }
 
 function renderMissesTool(date, entries = [], loadError = "") {
   const rows = entries
     .filter((entry) => entry?.date === date && entry.id)
     .sort((a, b) => String(b.ts || "").localeCompare(String(a.ts || "")));
+  if (!rows.length && !loadError) return "";
   return `<section class="misses-tool" aria-labelledby="misses-title">
-    <div class="misses-head"><div><h2 id="misses-title">补记遗漏</h2><p>记录会写入公开仓库，请勿填写隐私信息。</p></div></div>
+    <div class="misses-head"><div><h2 id="misses-title">遗漏记录</h2></div></div>
     ${loadError ? `<p class="misses-error" role="alert">已有遗漏加载失败：${escapeHtml(loadError)}。<button type="button" class="act" data-action="retry-misses">重试</button></p>` : ""}
-    <div class="misses-form">
-      <label>标题（与链接至少填一项）<input type="text" maxlength="200" data-miss-field="title"></label>
-      <label>链接（可选）<input type="url" maxlength="500" placeholder="https://" data-miss-field="url"></label>
-      <label>原因<select data-miss-field="reason">${Object.entries(MISS_REASON_LABELS).map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}</select></label>
-      <button type="button" class="fb-go" data-action="submit-miss" data-date="${escapeHtml(date)}">记录遗漏</button>
-    </div>
     ${rows.length ? `<div class="misses-list">${rows.map((entry) => renderMissRow(entry)).join("")}</div>` : ""}
   </section>`;
 }
@@ -326,7 +301,7 @@ export function renderDetail(item, type = "news", date = "", options = {}) {
   if (type === "paper") body = `${item.why ? `<div class="kv why"><b>为什么值得读：</b>${escapeHtml(item.why)}</div>` : ""}${item.takeaway ? `<div class="detail-takeaway"><b>研究结论：</b>${escapeHtml(item.takeaway)}</div>` : ""}${[["贡献", item.contribution], ["证据", item.evidence], ["局限", item.limitations]].filter(([, value]) => value).map(([label, value]) => `<div class="kv"><b>${label}：</b>${escapeHtml(value)}</div>`).join("")}`;
   const head = type === "news" ? `${detailMeta(item)}${primarySourceLink(item)}` : "";
   const sources = type === "news" ? relatedLinks(item) : `<div class="srcs">${sourceLinks(item)}</div>`;
-  return `<article class="detail-wrap reading-view"><a class="dback" href="${routeUrl({ view: "reports", period: "day", date })}" data-route>← 返回 ${escapeHtml(date)} 当日</a><h1 class="detail-title">${escapeHtml(title)}</h1>${head}${common}${update}${body}${sources}${actionButtons(item, { ...options, date, type })}</article>`;
+  return `<article class="detail-wrap reading-view"><a class="dback" href="${routeUrl({ view: "reports", period: "day", date })}" data-route>← 返回 ${escapeHtml(date)} 当日</a><h1 class="detail-title">${escapeHtml(title)}</h1>${head}${common}${update}${body}${sources}</article>`;
 }
 
 function refLink(ref, title) { const [date, ...rest] = String(ref || "").split(":"); const item = rest.join(":"); if (!date || !item) return ""; const type = item.startsWith("deep-") ? "deep" : item.startsWith("paper-") ? "paper" : "news"; return `<a data-ref="${escapeHtml(ref)}" href="${routeUrl({ view: "detail", date, type, item })}" data-route>${escapeHtml(title || ref)}</a>`; }

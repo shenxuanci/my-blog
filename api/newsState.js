@@ -1,17 +1,13 @@
-const { randomUUID } = require('node:crypto');
 const {
   setCors,
   sendJson,
   createHttpError,
   requireAdminSession,
   sendError,
-  readJsonBody,
-  readTextFile,
-  putTextFile
+  readTextFile
 } = require('./_github');
 
-// 新闻驾驶舱用户状态写回通道：反馈 / 稍后读 / 收藏 / 漏读，追加写入仓库数据文件。
-// 仅本人（由 ADMIN_TOKEN 换取的签名会话）可用；管线在次日运行时读取 feedback/read_later。
+// Historical personal state is available only to authenticated readers.
 const STATE_FILES = {
   feedback: 'source/news/data/feedback.json',
   read_later: 'source/news/data/read_later.json',
@@ -251,7 +247,7 @@ async function readState(type) {
     return { state: parsed, sha };
   } catch (error) {
     if (error.status === 404) {
-      // 文件还不存在：冷启动，PUT 时不带 sha 即创建新文件
+      // 文件还不存在：返回空列表
       return { state: emptyState(type), sha: undefined };
     }
     if (error instanceof SyntaxError) {
@@ -261,34 +257,9 @@ async function readState(type) {
   }
 }
 
-async function writeEntry(type, entry, now) {
-  const attempt = async () => {
-    const { state, sha } = await readState(type);
-    const { state: next, deduped } = appendEntry(state, type, entry, now);
-    if (!deduped) {
-      await putTextFile(
-        STATE_FILES[type],
-        JSON.stringify(next, null, 1) + '\n',
-        `news: ${entry.op === 'remove' ? 'remove' : 'append'} ${type} (${entry.date})`,
-        sha
-      );
-    }
-    return { deduped, count: next[entriesKey(type)].length };
-  };
-
-  try {
-    return await attempt();
-  } catch (error) {
-    // sha 过期（与其他提交撞车）重读重试一次
-    if (error.status === 409 || error.status === 422) {
-      return attempt();
-    }
-    throw error;
-  }
-}
-
 async function handler(req, res) {
   setCors(res);
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -306,21 +277,10 @@ async function handler(req, res) {
       return sendJson(res, 200, { success: true, data: state });
     }
 
-    if (req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const type = String(body.type || '');
-      const entry = validateEntry(type, body.payload);
-      if (type === 'misses' && entry.op === 'add') {
-        entry.id = randomUUID();
-      }
-      const now = new Date().toISOString();
-      const result = await writeEntry(type, entry, now);
-      return sendJson(res, 200, {
-        success: true,
-        data: { type, count: result.count, deduped: result.deduped }
-      });
+    res.setHeader('Allow', 'GET, OPTIONS');
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      return sendJson(res, 410, { success: false, error: '日报已归档，个人记录只读' });
     }
-
     return sendJson(res, 405, { success: false, error: 'Method not allowed' });
   } catch (error) {
     return sendError(res, error);

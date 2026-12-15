@@ -8,8 +8,10 @@ const MAX_SCAN_COMMENTS = 2000;
 const COMMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
 function adminAccessToken() {
-  const secret = process.env.ADMIN_TOKEN;
-  if (!secret) throw createHttpError(500, 'ADMIN_TOKEN is not configured');
+  const secret = process.env.TWIKOO_ADMIN_PASSWORD;
+  if (!secret?.trim() || secret === process.env.ADMIN_TOKEN) {
+    throw createHttpError(503, 'Configure an independent TWIKOO_ADMIN_PASSWORD');
+  }
   return crypto.createHash('md5').update(secret).digest('hex');
 }
 
@@ -136,7 +138,7 @@ async function callTwikoo(event, data = {}, { timeoutMs = TWIKOO_TIMEOUT_MS } = 
     if (result.code !== 0) {
       const message = String(result.message || '');
       if (/登录|login|password|密码/i.test(message)) {
-        throw createHttpError(503, 'Twikoo admin is not initialized or ADMIN_TOKEN does not match');
+        throw createHttpError(503, 'Twikoo admin is not initialized or TWIKOO_ADMIN_PASSWORD does not match');
       }
       throw createHttpError(502, 'Twikoo rejected the request');
     }

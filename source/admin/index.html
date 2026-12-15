@@ -389,6 +389,17 @@
       margin-bottom: 1rem;
     }
 
+    #commentProtection {
+      margin-bottom: 1rem;
+      padding: 0.75rem;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+    }
+
+    #commentProtection summary { cursor: pointer; }
+    #commentProtection textarea { min-height: 7rem; margin: 0.5rem 0; }
+    #protectionState { white-space: pre-line; }
+
     .comments-filters input {
       flex: 1 1 260px;
     }
@@ -705,6 +716,18 @@
     </section>
 
     <section id="commentsView" class="panel comments-panel hidden">
+      <details id="commentProtection">
+        <summary>评论防护</summary>
+        <p id="protectionState"></p>
+        <label for="reviewWords">待审词（每行一个，命中后隐藏待审）</label>
+        <textarea id="reviewWords" rows="4" maxlength="8000" disabled></textarea>
+        <div class="comment-actions">
+          <button type="button" id="saveReviewWords" disabled>保存待审词</button>
+          <button type="button" id="suggestReviewWords" class="secondary" disabled>添加推广样本词</button>
+          <button type="button" id="reloadProtection" class="secondary">重新加载</button>
+        </div>
+        <p id="protectionMessage" class="status" role="status"></p>
+      </details>
       <form id="commentsFilterForm" class="comments-filters">
         <input id="commentsKeyword" type="search" maxlength="100" placeholder="搜索昵称、正文、网站或页面路径">
         <select id="commentsVisibility" aria-label="评论可见状态">
@@ -835,6 +858,7 @@
     }
 
     function showLogin() {
+      resetProtection();
       $('adminView').classList.add('hidden');
       $('loginView').classList.remove('hidden');
     }
@@ -1189,6 +1213,75 @@
         renderComments();
       }
     }
+
+    let protectionVersion = 0;
+    let savedWords = null;
+    function resetProtection() {
+      protectionVersion++;
+      savedWords = null;
+      $('commentProtection').open = false;
+      $('reviewWords').value = '';
+      $('protectionState').textContent = '';
+      $('protectionMessage').textContent = '';
+    }
+
+    function draftWords() {
+      return [...new Set($('reviewWords').value.split('\n').map(word => word.trim()).filter(Boolean))];
+    }
+
+    async function updateProtection(save) {
+      const words = draftWords();
+      if (save && !savedWords) return;
+      if (save && savedWords.length && !words.length && !confirm('确认清空所有待审词？')) return;
+      if (!save && savedWords && $('reviewWords').value !== savedWords.join('\n') &&
+          !confirm('重新加载将放弃未保存的修改，继续吗？')) return;
+      const version = ++protectionVersion;
+      const message = $('protectionMessage');
+      const controls = ['reviewWords', 'saveReviewWords', 'suggestReviewWords'];
+      for (const id of [...controls, 'reloadProtection']) $(id).disabled = true;
+      message.textContent = save ? '正在保存并核对…' : '正在读取…';
+      try {
+        const result = await api('/api/adminComments?view=protection', save ? {
+          method: 'PATCH', body: JSON.stringify({ words, previous: savedWords })
+        } : {});
+        if (version !== protectionVersion) return;
+        if (!Array.isArray(result?.words)) throw new Error('未能读取待审词');
+        savedWords = result.words;
+        $('reviewWords').value = savedWords.join('\n');
+        $('protectionState').textContent = [
+          result.turnstileConfigured ? 'Turnstile 已配置，实际验证结果未验证' : 'Turnstile 未完整配置',
+          result.policyInstalled ? '服务端已配置每个 IP 每分钟 3 次，运行效果未验证' : '每个 IP 每分钟 3 次的限流未验证',
+          result.manualReview ? '当前所有评论均需审核' : '待审词匹配正文和昵称' + (result.policyInstalled ? '及个人主页' : '')
+        ].join('\n');
+        message.textContent = save ? '已保存并核对待审词' : '';
+      } catch (error) {
+        if (version === protectionVersion) {
+          $('protectionState').textContent = '当前防护状态未验证';
+          message.textContent = error.message;
+        }
+      } finally {
+        if (version === protectionVersion) {
+          $('reloadProtection').disabled = false;
+          for (const id of controls) $(id).disabled = !savedWords;
+        }
+      }
+    }
+
+    $('commentProtection').addEventListener('toggle', () => {
+      if ($('commentProtection').open && !savedWords) updateProtection(false);
+    });
+    $('reloadProtection').addEventListener('click', () => updateProtection(false));
+    $('saveReviewWords').addEventListener('click', () => updateProtection(true));
+    $('suggestReviewWords').addEventListener('click', () => {
+      const words = new Set(draftWords());
+      words.add('host.mw');
+      words.add('一个集网站托管、虚拟机和云电脑于一体的自托管管理平台');
+      $('reviewWords').value = [...words].join('\n');
+      $('protectionMessage').textContent = '已加入草稿，保存后生效';
+    });
+    $('reviewWords').addEventListener('input', () => {
+      $('protectionMessage').textContent = '修改尚未保存';
+    });
 
     async function showCommentsView() {
       if (!confirmArticleDiscard() || !confirmSettingsDiscard()) return;
@@ -1703,6 +1796,9 @@
     $('loginForm').addEventListener('submit', async (event) => {
       event.preventDefault();
       const field = $('adminToken');
+      const submit = event.currentTarget.querySelector('button[type="submit"]');
+      if (submit.disabled) return;
+      submit.disabled = true;
       const token = field.value.trim();
       setStatus('正在登录...', $('loginStatus'));
 
@@ -1712,16 +1808,32 @@
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token })
-        });
-        if (sessionResponse.status === 429) throw new Error('尝试过多，请稍后再试');
-        if (!sessionResponse.ok) throw new Error('后台口令错误');
-        field.value = '';
+        }).catch(() => { throw new Error('无法连接后台，请检查网络后重试'); });
+        const status = sessionResponse.status;
+        if (status === 429) {
+          const seconds = Number(sessionResponse.headers.get('Retry-After'));
+          throw new Error(Number.isSafeInteger(seconds) && seconds > 0
+            ? `尝试过多，请在 ${seconds} 秒后重试` : '尝试过多，请稍后再试');
+        }
+        if ([404, 405, 501].includes(status)) throw new Error('当前站点没有可用的登录接口，请从正式站点进入后台');
+        if (status === 403) throw new Error('登录请求被拒绝，请检查站点访问权限');
+        if (status >= 500) throw new Error('后台服务暂不可用，请稍后重试或检查部署配置');
+        const result = await sessionResponse.json().catch(() => null);
+        if (status === 401 && result?.success === false && result.error === 'Unauthorized') {
+          throw new Error('后台口令错误');
+        }
+        if (!sessionResponse.ok || result?.success !== true || result.data?.authenticated !== true) {
+          throw new Error('登录接口响应异常，请检查站点地址后重试');
+        }
         showAdmin();
         setStatus('', $('loginStatus'));
       } catch (error) {
         showLogin();
         setStatus(error.message, $('loginStatus'));
         return;
+      } finally {
+        field.value = '';
+        submit.disabled = false;
       }
 
       try {

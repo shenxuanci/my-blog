@@ -43,12 +43,8 @@ test("渲染层没有裸插值：日期也走转义", () => {
   const cardDoc = new JSDOM(
     `<main>${dailyCard({ ...daily.items[0], event_id: "evt-1" }, hostile, state)}</main>`,
   ).window.document;
-  const dated = [...cardDoc.querySelectorAll("button[data-date]")];
-  assert.ok(dated.length >= 4, "个人操作按钮应当带 data-date");
-  for (const node of dated) {
-    assert.equal(node.dataset.date, hostile);
-    assert.equal(node.getAttribute("onclick"), null);
-  }
+  assert.equal(cardDoc.querySelector("[onclick]"), null);
+  assert.equal(cardDoc.querySelector("button[data-date]"), null);
 
   const reportDoc = new JSDOM(`<main>${renderDailyReport(
     { ...daily, date: hostile },
@@ -110,31 +106,19 @@ test("新旧路由统一为 canonical reports/timeline routes", () => {
   assert.equal(routeUrl({ view: "reports", period: "week", week: "2026-W28" }), "?view=reports&period=week&week=2026-W28");
 });
 
-test("个人操作按内容类型分为主操作和原生溢出菜单", () => {
-  const state = { personal: true, favorites: {}, readLater: {}, liked: {}, tracked: {} };
-  const news = new JSDOM(`<main>${dailyCard({ ...daily.items[0], event_id: "evt-1" }, daily.date, state)}</main>`).window.document;
-  assert.deepEqual(
-    [...news.querySelectorAll(".acts > button[data-action]")].map((node) => node.dataset.action),
-    ["not-interested", "favorite"],
-  );
-  const newsMenu = news.querySelector(".acts details");
-  assert.equal(newsMenu?.querySelector("summary")?.getAttribute("aria-label"), "更多操作");
-  assert.deepEqual(
-    [...newsMenu.querySelectorAll("button[data-action]")].map((node) => node.dataset.action),
-    ["read-later", "like", "track", "source"],
-  );
-
-  const noEvent = new JSDOM(`<main>${dailyCard(daily.items[1], daily.date, state)}</main>`).window.document;
-  assert.equal(noEvent.querySelector('[data-action="track"]'), null);
-
-  for (const [type, item] of [["deep", { id: "deep-1", title: "深读" }], ["paper", { id: "paper-1", title: "论文" }]]) {
-    const doc = new JSDOM(`<main>${collectionCard(item, type, daily.date, state)}</main>`).window.document;
-    assert.deepEqual([...doc.querySelectorAll(".acts > button[data-action]")].map((node) => node.dataset.action), ["favorite"]);
-    assert.deepEqual([...doc.querySelectorAll(".acts details button[data-action]")].map((node) => node.dataset.action), ["read-later"]);
+test("归档状态只展示内容，不渲染写入操作", () => {
+  for (const personal of [true, false]) {
+    const state = { personal, favorites: {}, readLater: {}, liked: {}, tracked: {} };
+    const cards = [
+      dailyCard({ ...daily.items[0], event_id: "evt-1" }, daily.date, state),
+      ...["deep", "paper"].map(type => collectionCard({ id: type, title: type }, type, daily.date, state)),
+    ];
+    for (const html of cards) {
+      const doc = new JSDOM(`<main>${html}</main>`).window.document;
+      assert.ok(doc.querySelector("article"));
+      assert.equal(doc.querySelector(".acts, .fb-panel, button[data-action]"), null);
+    }
   }
-
-  const loggedOut = new JSDOM(`<main>${dailyCard(daily.items[0], daily.date)}</main>`).window.document;
-  assert.equal(loggedOut.querySelector(".acts"), null);
 });
 
 test("个人操作溢出菜单向卡片内侧展开并允许窄屏换行", async () => {

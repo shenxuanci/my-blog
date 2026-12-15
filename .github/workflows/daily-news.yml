@@ -46,15 +46,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
-      contents: write
-    outputs:
-      committed: ${{ steps.publish.outputs.committed }}
-      published_date: ${{ steps.publish.outputs.published_date }}
+      contents: read
     env:
       TZ: Asia/Shanghai
       RUN_MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Prepare run data
         id: run_data
@@ -107,15 +106,39 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
 
+  publish:
+    needs: [generate]
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.mode == 'publish') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      committed: ${{ steps.publish.outputs.committed }}
+      published_date: ${{ steps.publish.outputs.published_date }}
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: generated-news-data
+          path: ${{ runner.temp }}/generated-news-data
+
       # CLAUDE.md 把这一步列为「严禁自动 push」的唯一例外，例外的边界在代码里画死：
       # 只在 main 上跑、只提交 source/news/data、只推 main。
       - name: Commit and push
         id: publish
-        if: ${{ env.RUN_MODE == 'publish' && github.ref == 'refs/heads/main' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          test -s "$RUNNER_TEMP/generated-news-data/manifest.js"
+          rsync -r --delete --exclude='.git' --exclude='/feedback.json' --exclude='/read_later.json' --exclude='/favorites.json' --exclude='/misses.json' "$RUNNER_TEMP/generated-news-data/" source/news/data/
           git add source/news/data
+          if ! git diff --cached --quiet -- . ':(exclude)source/news/data/**'; then
+            echo "::error::Unexpected staged paths outside daily data"
+            exit 1
+          fi
           if git diff --cached --quiet; then
             echo "No data changes, skip commit."
             echo "committed=false" >> "$GITHUB_OUTPUT"
@@ -149,11 +172,11 @@ jobs:
 
   # 数据推上 main 不等于线上能读到：2026-08-01 机器人提交 2623d4c 后 Vercel
   # 没有收到 webhook，日报在 main 上完好却一整天没上线，而且完全静默。
-  # 本 job 刻意独立：rollout-review 的 publication 取自 generate 的结果，把部署
-  # 校验塞进 generate 会让 Vercel 打个嗝就把当天判成发布失败、五门归零。
+  # 本 job 刻意独立：rollout-review 的 publication 取自 publish 的结果，把部署
+  # 校验塞进 publish 会让 Vercel 打个嗝就把当天判成发布失败、五门归零。
   deploy-check:
-    needs: [generate]
-    if: ${{ needs.generate.result == 'success' && github.ref == 'refs/heads/main' && needs.generate.outputs.committed == 'true' }}
+    needs: [publish]
+    if: ${{ needs.publish.result == 'success' && github.ref == 'refs/heads/main' && needs.publish.outputs.committed == 'true' }}
     runs-on: ubuntu-24.04
     # 两轮各 10 分钟的轮询加上钩子调用，上界约 21 分钟；留出余量。
     timeout-minutes: 25
@@ -162,7 +185,7 @@ jobs:
     env:
       TZ: Asia/Shanghai
       SITE_MANIFEST: https://www.aoiblog.top/news/data/manifest.js
-      PUBLISHED_DATE: ${{ needs.generate.outputs.published_date }}
+      PUBLISHED_DATE: ${{ needs.publish.outputs.published_date }}
     steps:
       - name: Wait for the briefing to go live
         env:
@@ -171,7 +194,7 @@ jobs:
         run: |
           set -uo pipefail
           if [ -z "${PUBLISHED_DATE:-}" ]; then
-            echo "::error::generate reported a commit but no published date; cannot verify."
+            echo "::error::publish reported a commit but no published date; cannot verify."
             exit 1
           fi
           echo "Expecting $PUBLISHED_DATE in $SITE_MANIFEST"
@@ -452,7 +475,7 @@ jobs:
           retention-days: 3
 
   rollout-review:
-    needs: [generate, shadow-policy, shadow]
+    needs: [generate, publish, shadow-policy, shadow]
     if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.mode == 'publish') }}
     continue-on-error: true
     concurrency:
@@ -507,7 +530,7 @@ jobs:
         id: prepare
         if: ${{ steps.issue.outputs.open == 'true' }}
         env:
-          GENERATE_RESULT: ${{ needs.generate.result }}
+          GENERATE_RESULT: ${{ needs.generate.result == 'success' && needs.publish.result || needs.generate.result }}
           EVIDENCE_PATH: ${{ env.REVIEW_DIR }}/rollout-evidence/rollout-evidence.json
           SHADOW_STATUS_PATH: ${{ env.REVIEW_DIR }}/shadow-status/daily-news-shadow-status.json
           SKIPPED_SHADOW_OUTCOME: ${{ needs.shadow-policy.outputs.skipped_outcome }}

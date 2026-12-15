@@ -94,6 +94,18 @@ page:
   banner_img: /images/img_1774022028502.png
   banner_img_height: 55
 
+static_prefix:
+  clipboard: /vendor/clipboard/2.0.11/
+  github_markdown: /vendor/github-markdown-css/4.0.0/
+  hint: /vendor/hint.css/2.7.0/
+  jquery: /vendor/jquery/3.7.1/
+  bootstrap: /vendor/bootstrap/4.6.2/
+  nprogress: /vendor/nprogress/0.2.0/
+  typed: /vendor/typed.js/2.0.12/
+  anchor: /vendor/anchor-js/5.0.0/
+  fancybox: /vendor/fancybox/3.5.7/
+  tocbot: /vendor/tocbot/4.20.1/
+
 twikoo:
   envId: https://twikoo.aoiblog.top
   # 不要在这里配置 path：Fluid 模板会把它当字面量字符串输出。

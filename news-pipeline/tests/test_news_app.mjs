@@ -167,8 +167,9 @@ test("weekly archive, browser Back and old week route are integrated", async () 
   dom.window.document.querySelector("#weekSel").dispatchEvent(new dom.window.Event("change", { bubbles: true }));
   await app.idle();
   assert.equal(dom.window.location.search, "?view=reports&period=week&week=2026-W28");
+  const popped = new Promise(resolve => dom.window.addEventListener("popstate", resolve, { once: true }));
   dom.window.history.back();
-  await new Promise((resolve) => dom.window.setTimeout(resolve, 10));
+  await popped;
   await app.idle();
   assert.match(dom.window.document.querySelector("main").textContent, /周报 2026-W27/);
 });
@@ -191,7 +192,7 @@ test("personal weekly report shows the selected seven-day misses and reason summ
   assert.ok(panel);
   assert.match(panel.textContent, /近 7 天遗漏|重要事件 2|值得深读 1|周内事件|另一事件/);
   assert.doesNotMatch(panel.textContent, /周外事件/);
-  assert.equal(panel.querySelectorAll('[data-action="remove-miss"]').length, 3);
+  assert.equal(panel.querySelectorAll('[data-action="remove-miss"]').length, 0);
 
   const publicHtml = renderWeeklyReport(
     { week: "2026-W28", lead: { title: "公开周报" }, threads: [] },
@@ -200,17 +201,12 @@ test("personal weekly report shows the selected seven-day misses and reason summ
   assert.doesNotMatch(publicHtml, /weekly-misses|周内事件/);
 });
 
-test("personal not-interested stays in module layout and deep/paper details retain type fields", async () => {
+test("archived reports keep all visible items and deep/paper details retain type fields", async () => {
   const dom = shell("https://example.test/news/?view=reports&period=day&date=2026-07-15");
   const app = createNewsApp({ window: dom.window, document: dom.window.document, dataApi: dataApi(), personal: true, fetch: async () => ({ ok: true, json: async () => ({ success: true, data: {} }) }) });
   await app.start();
-  const hide = dom.window.document.querySelector('[data-action="not-interested"][data-ref="pick-1"]');
-  hide.click();
-  const submit = dom.window.document.querySelector('[data-action="submit-not-interested"]');
-  submit.click();
-  await app.idle();
-  assert.doesNotMatch(dom.window.document.querySelector("main").textContent, /隐藏候选/);
-  assert.match(dom.window.document.querySelector("main").textContent, /保留新闻/);
+  assert.equal(dom.window.document.querySelector('[data-action="not-interested"]'), null);
+  assert.match(dom.window.document.querySelector("main").textContent, /隐藏候选/);
   await app.go({ view: "detail", date: day.date, type: "deep", item: "deep-1" });
   assert.match(dom.window.document.querySelector("main").textContent, /关键点|读者/);
   await app.go({ view: "detail", date: day.date, type: "paper", item: "paper-1" });
@@ -226,147 +222,30 @@ test("empty manifest degrades and rendered interactions use native controls", as
   assert.equal(dom.window.document.querySelectorAll('div[role="button"],span[onclick],div[onclick]').length, 0);
 });
 
-test("personal actions preserve newsState storage and API contracts", async () => {
+test("archived personal views never submit or optimistically mutate feedback", async () => {
   const dom = shell("https://example.test/news/?view=reports&period=day&date=2026-07-15");
-  const requests = [];
-  const app = createNewsApp({ window: dom.window, document: dom.window.document, dataApi: dataApi(), personal: true, fetch: async (_url, init) => { requests.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ success: true, data: {} }) }; } });
-  await app.start();
-  const like = dom.window.document.querySelector('[data-action="like"][data-ref="pick-1"]');
-  const menu = like.closest("details");
-  menu.open = true;
-  like.click();
-  assert.equal(menu.open, false);
-  dom.window.document.querySelector('[data-action="favorite"][data-ref="pick-1"]').click();
-  dom.window.document.querySelector('[data-action="read-later"][data-ref="pick-1"]').click();
-  const source = dom.window.document.querySelector('[data-action="source"][data-ref="pick-1"]');
-  source.closest("details").open = true;
-  source.click();
-  assert.equal(source.closest("details").open, false);
-  assert.ok(dom.window.document.querySelector('[data-action="down-source"]'));
-  dom.window.document.querySelector('[data-action="down-source"]').click();
-  await app.idle();
-  assert.ok(requests.some((request) => request.type === "feedback" && request.payload.action === "more_like_this"));
-  assert.ok(requests.some((request) => request.type === "feedback" && request.payload.action === "low_quality_source"));
-  assert.ok(requests.some((request) => request.type === "favorites"));
-  assert.ok(requests.some((request) => request.type === "read_later"));
-  assert.equal(JSON.parse(dom.window.localStorage.getItem("news_like"))["2026-07-15:pick-1"], true);
-});
-
-test("daily tracking cancellation keeps a false override and hides the tracking card", async () => {
-  const dom = shell("https://example.test/news/?view=reports&period=day&date=2026-07-15");
-  const requests = [];
-  const app = createNewsApp({
-    window: dom.window,
-    document: dom.window.document,
-    dataApi: dataApi(),
-    personal: true,
-    fetch: async (_url, init) => {
-      requests.push(JSON.parse(init.body));
-      return { ok: true, json: async () => ({ success: true, data: {} }) };
-    },
-  });
-  await app.start();
-
-  dom.window.document.querySelector('[data-action="untrack"][data-event="evt-1"]').click();
-  await app.idle();
-
-  assert.equal(
-    JSON.parse(dom.window.localStorage.getItem(STORAGE_KEYS.tracked) || "{}")["evt-1"],
-    false,
-  );
-  assert.equal(dom.window.document.querySelector('[data-action="untrack"][data-event="evt-1"]'), null);
-  assert.ok(requests.some((request) => request.payload.action === "untrack"));
-});
-
-test("failed personal-state writes roll back optimistic card actions", async () => {
-  const dom = shell("https://example.test/news/?view=reports&period=day&date=2026-07-15");
-  const fetchStub = async (_url, init = {}) => {
-    if (!init.method) {
-      return { ok: true, json: async () => ({ success: true, data: { version: 1, entries: [] } }) };
-    }
-    return {
-      ok: false,
-      status: 503,
-      json: async () => ({ success: false, error: "repository unavailable" }),
-    };
+  const writes = [];
+  const fetch = async (url, init = {}) => {
+    if (init.method && init.method !== "GET") writes.push(url);
+    return { ok: true, json: async () => ({ success: true, data: { entries: [], items: [] } }) };
   };
-  const app = createNewsApp({
-    window: dom.window,
-    document: dom.window.document,
-    dataApi: dataApi(),
-    personal: true,
-    fetch: fetchStub,
-  });
+  const app = createNewsApp({ window: dom.window, document: dom.window.document, dataApi: dataApi(), personal: true, fetch });
   await app.start();
-  const key = `${day.date}:pick-1`;
-
-  dom.window.document.querySelector('[data-action="like"][data-ref="pick-1"]').click();
-  await app.idle();
-  assert.equal(JSON.parse(dom.window.localStorage.getItem(STORAGE_KEYS.liked) || "{}")[key], undefined);
-  assert.equal(dom.window.document.querySelector('[data-action="like"][data-ref="pick-1"]').classList.contains("done"), false);
-
-  dom.window.document.querySelector('[data-action="favorite"][data-ref="pick-1"]').click();
-  await app.idle();
-  assert.equal(JSON.parse(dom.window.localStorage.getItem(STORAGE_KEYS.favorites) || "{}")[key], undefined);
-  assert.equal(dom.window.document.querySelector('[data-action="favorite"][data-ref="pick-1"]').classList.contains("done"), false);
-
-  dom.window.document.querySelector('[data-action="read-later"][data-ref="pick-1"]').click();
-  await app.idle();
-  assert.equal(JSON.parse(dom.window.localStorage.getItem(STORAGE_KEYS.readLater) || "{}")[key], undefined);
-  assert.equal(dom.window.document.querySelector('[data-action="read-later"][data-ref="pick-1"]').classList.contains("done"), false);
-
-  dom.window.document.querySelector('[data-action="untrack"][data-event="evt-1"]').click();
-  await app.idle();
-  assert.equal(
-    Object.hasOwn(JSON.parse(dom.window.localStorage.getItem(STORAGE_KEYS.tracked) || "{}"), "evt-1"),
-    false,
-  );
-  assert.ok(dom.window.document.querySelector('[data-action="untrack"][data-event="evt-1"]'));
-
-  dom.window.document.querySelector('[data-action="not-interested"][data-ref="pick-1"]').click();
-  dom.window.document.querySelector('[data-action="submit-not-interested"]').click();
-  await app.idle();
-  assert.equal(JSON.parse(dom.window.localStorage.getItem(STORAGE_KEYS.hidden) || "{}")[key], undefined);
-  assert.match(dom.window.document.querySelector("main").textContent, /隐藏候选/);
-});
-
-test("failed topic tracking restores the prior local override", async () => {
-  const dom = shell("https://example.test/news/?view=topics");
-  const api = dataApi();
-  api.events = async () => ({
-    events: [{
-      event_id: "evt-1",
-      title: "主题事件",
-      status: "active",
-      pinned: false,
-      history: [
-        { date: "2026-07-14", summary: "前序进展" },
-        { date: day.date, summary: "最新进展" },
-      ],
-    }],
-  });
-  const app = createNewsApp({
-    window: dom.window,
-    document: dom.window.document,
-    dataApi: api,
-    manifests: { daily: [day.date] },
-    personal: true,
-    fetch: async () => ({
-      ok: false,
-      status: 503,
-      json: async () => ({ success: false, error: "repository unavailable" }),
-    }),
-  });
-  await app.start();
-
-  dom.window.document.querySelector('[data-action="track-topic"]').click();
-  await app.idle();
-  assert.equal(
-    Object.hasOwn(JSON.parse(dom.window.localStorage.getItem(STORAGE_KEYS.tracked) || "{}"), "evt-1"),
-    false,
-  );
-  assert.match(dom.window.document.querySelector('[data-action="track-topic"]').textContent, /追踪/);
-  assert.doesNotMatch(dom.window.document.querySelector('[data-action="track-topic"]').textContent, /取消/);
+  const main = dom.window.document.querySelector("main");
+  for (const route of [{ view: "reports", period: "day", date: day.date }, { view: "timeline" }, { view: "topics" }, { view: "favs" }]) {
+    await app.go(route);
+    assert.equal(main.querySelector('.misses-form,.acts,[data-action]:not([data-action="toggle-topic"]):not([data-action="restore-hidden"]):not([data-action="retry-misses"])'), null);
+    for (const action of ["like", "favorite", "track", "untrack", "track-topic", "read-later", "submit-miss", "remove-miss", "not-interested", "down-source"]) {
+      const button = dom.window.document.createElement("button");
+      button.dataset.action = action;
+      main.append(button);
+      button.click();
+      button.remove();
+    }
+    await app.idle();
+  }
+  assert.deepEqual(writes, []);
+  assert.equal(dom.window.localStorage.getItem("news_tracked"), null);
 });
 
 test("misses state is independent, constrained, removable, and capped", () => {
@@ -425,47 +304,10 @@ test("misses state is independent, constrained, removable, and capped", () => {
   assert.equal(capped.state.entries.some((entry) => entry.id === "old-0"), false);
 });
 
-test("personal daily report records and removes public misses from the top tool", async () => {
-  const requests = [];
-  const dom = shell("https://example.test/news/?view=reports&period=day&date=2026-07-15");
-  const fetchStub = async (url, init = {}) => {
-    if (!init.method && String(url).includes("type=misses")) {
-      return {
-        ok: true,
-        json: async () => ({
-          success: true,
-          data: {
-            version: 1,
-            entries: [{ id: "miss-existing", ts: "2026-07-15T00:00:00.000Z", date: day.date, title: "已有遗漏", reason: "missing_perspective" }],
-          },
-        }),
-      };
-    }
-    requests.push(JSON.parse(init.body));
-    return { ok: true, json: async () => ({ success: true, data: {} }) };
-  };
-  const app = createNewsApp({ window: dom.window, document: dom.window.document, dataApi: dataApi(), personal: true, fetch: fetchStub });
-  await app.start();
-  const tool = dom.window.document.querySelector(".misses-tool");
-  assert.ok(tool);
-  assert.equal(tool.previousElementSibling.classList.contains("masthead"), true);
-  assert.match(tool.textContent, /补记遗漏|公开仓库/);
-  tool.querySelector('[data-miss-field="title"]').value = "新遗漏";
-  tool.querySelector('[data-miss-field="url"]').value = "https://example.com/new";
-  tool.querySelector('[data-miss-field="reason"]').value = "deep_read";
-  tool.querySelector('[data-action="submit-miss"]').click();
-  await app.idle();
-  assert.ok(requests.some((request) => request.type === "misses"
-    && request.payload.title === "新遗漏"
-    && request.payload.reason === "deep_read"));
-  dom.window.document.querySelector('[data-action="remove-miss"][data-id="miss-existing"]').click();
-  await app.idle();
-  assert.ok(requests.some((request) => request.type === "misses"
-    && request.payload.op === "remove"
-    && request.payload.id === "miss-existing"));
-
-  const publicHtml = renderDailyReport(day, { personal: false, misses: [{ id: "hidden", date: day.date, title: "不公开展示" }] });
-  assert.doesNotMatch(publicHtml, /misses-tool|不公开展示/);
+test("archived daily report displays existing misses without an edit form", async () => {
+  const html = renderDailyReport(day, { personal: true, misses: [{ id: "m", date: day.date, title: "历史遗漏" }] });
+  assert.match(html, /历史遗漏/);
+  assert.doesNotMatch(html, /remove-miss|submit-miss|misses-form/);
 });
 
 test("timeline renders a continuous Beijing-time stream with a light mainline and filters", async () => {
@@ -545,7 +387,7 @@ test("timeline marks continuations and keeps card links separate from external a
   assert.ok(continuation?.querySelector(".continuation-mark"));
   assert.ok(continuation.querySelector('h3 a[data-route]'));
   assert.ok(continuation.querySelector('.srcs a[target="_blank"]'));
-  assert.ok(continuation.querySelector('button[data-action="favorite"]'));
+  assert.equal(continuation.querySelector('button[data-action="favorite"]'), null);
 });
 
 test("timeline renders actual published-date groups even when they differ from selected report dates", async () => {
@@ -647,7 +489,7 @@ test("stale topics request cannot overwrite a newer timeline", async () => {
   assert.ok(dom.window.document.querySelector(".timeline-view")); assert.doesNotMatch(dom.window.document.querySelector("main").textContent, /迟到主题/);
 });
 
-test("topics restores groups/map and local tracked override has stable direction", async () => {
+test("archive retains topic groups and expandable history", async () => {
   const api = dataApi(); api.events = async () => ({ events: [
     { event_id: "pin", title: "追踪主题", status: "active", pinned: true, history: [{ date: day.date, summary: "A" }, { date: "2026-07-14", summary: "B" }] },
     { event_id: "run", title: "进行主题", status: "active", pinned: false, history: [{ date: day.date, summary: "A" }, { date: "2026-07-14", summary: "B" }] },
@@ -656,16 +498,15 @@ test("topics restores groups/map and local tracked override has stable direction
   const requests = []; const dom = shell("https://example.test/news/?view=topics");
   const app = createNewsApp({ window: dom.window, document: dom.window.document, dataApi: api, manifests: { daily: [day.date] }, personal: true, fetch: async (_url, init) => { requests.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ success: true, data: {} }) }; } }); await app.start();
   assert.match(dom.window.document.querySelector("main").textContent, /追踪中|进行中|已归档|题材地图/);
-  const untrack = dom.window.document.querySelector('[data-event="pin"]'); assert.match(untrack.textContent, /取消追踪/); untrack.click(); await app.idle();
-  assert.equal(JSON.parse(dom.window.localStorage.getItem("news_tracked")).pin, false);
-  const untrackRequest = requests.find((request) => request.payload.action === "untrack");
-  assert.equal(untrackRequest.payload.date, day.date);
-  assert.doesNotThrow(() => NewsState._test.validateEntry("feedback", untrackRequest.payload));
-  assert.match(dom.window.document.querySelector('[data-event="pin"]').textContent, /追踪/);
+  assert.equal(dom.window.document.querySelector('[data-action="track-topic"]'), null);
+  const toggle = dom.window.document.querySelector('[data-action="toggle-topic"]');
+  toggle.click();
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.deepEqual(requests, []);
   assert.doesNotMatch(dom.window.document.querySelector("main").textContent, /不应统计/); const agent = [...dom.window.document.querySelectorAll(".topic-card")].find((node) => node.textContent.includes("Agent")); agent.click(); await app.idle(); assert.match(dom.window.document.querySelector("main").textContent, /保留新闻/);
 });
 
-test("favorites uses server truth, backfills local/index, and read-later supports done/remove", async () => {
+test("favorites uses server truth, backfills local/index, and read-later remains read-only", async () => {
   const dom = shell("https://example.test/news/?view=favs"); dom.window.document.body.insertAdjacentHTML("beforeend", '<button id="readLaterBtn" hidden></button><aside id="rlDrawer" hidden inert></aside>');
   const requests = [];
   const fetchStub = async (url, init = {}) => {
@@ -675,8 +516,11 @@ test("favorites uses server truth, backfills local/index, and read-later support
   };
   const app = createNewsApp({ window: dom.window, document: dom.window.document, dataApi: dataApi(), personal: true, fetch: fetchStub }); await app.start();
   assert.match(dom.window.document.querySelector("main").textContent, /保留新闻/); assert.equal(JSON.parse(dom.window.localStorage.getItem("news_fav"))[`${day.date}:pick-2`], 1);
-  dom.window.document.querySelector('[data-action="favorite"][data-ref="pick-2"]').click(); await app.idle(); assert.ok(requests.some((request) => request.type === "favorites" && request.payload.item_id === "pick-2")); assert.doesNotMatch(dom.window.document.querySelector("main").textContent, /保留新闻/);
-  dom.window.document.querySelector("#readLaterBtn").click(); await app.idle(); assert.equal(dom.window.document.querySelector("#rlDrawer").hidden, false); assert.ok(dom.window.document.querySelector('[data-read-later-op="done"]')); dom.window.document.querySelector('[data-read-later-op="done"]').click(); await app.idle(); assert.ok(requests.some((request) => request.type === "read_later" && request.payload.op === "done")); dom.window.document.querySelector('[data-read-later-op="remove"]').click(); await app.idle(); assert.ok(requests.some((request) => request.type === "read_later" && request.payload.op === "remove")); dom.window.document.querySelector("[data-close-drawer]").click(); assert.equal(dom.window.document.querySelector("#rlDrawer").hidden, true); assert.equal(dom.window.document.activeElement.id, "readLaterBtn");
+  assert.equal(dom.window.document.querySelector('[data-action="favorite"]'), null);
+  dom.window.document.querySelector("#readLaterBtn").click(); await app.idle(); assert.equal(dom.window.document.querySelector("#rlDrawer").hidden, false); assert.equal(dom.window.document.querySelector('[data-read-later-op]'), null);
+  assert.match(dom.window.document.querySelector("#rlDrawer").textContent, /深读/);
+  assert.deepEqual(requests, []);
+  dom.window.document.querySelector("[data-close-drawer]").click(); assert.equal(dom.window.document.querySelector("#rlDrawer").hidden, true); assert.equal(dom.window.document.activeElement.id, "readLaterBtn");
 });
 
 test("logged-out favorites route keeps its URL and renders a clear fallback", async () => {
@@ -750,6 +594,5 @@ test("read-later rejects unsafe URLs and escapes quoted data attributes", async 
   assert.equal(drawer.querySelector("b"), null);
   assert.match(drawer.textContent, /<b>标题<\/b>/);
   assert.equal(drawer.querySelector("[autofocus], [data-evil]"), null);
-  assert.equal(drawer.querySelector('[data-read-later-op="done"]').dataset.date, malicious.date);
-  assert.equal(drawer.querySelector('[data-read-later-op="done"]').dataset.item, malicious.item_id);
+  assert.equal(drawer.querySelector("[data-read-later-op]"), null);
 });

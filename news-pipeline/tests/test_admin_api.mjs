@@ -296,12 +296,7 @@ test("personal state rejects an invalid stored shape without overwriting it", as
       const session = github.createAdminSession("admin-secret", Date.now());
       const res = mockResponse();
       await newsState({
-        method: "POST",
-        headers: { cookie: `aoiblog_admin_session=${session}` },
-        body: {
-          type: "favorites",
-          payload: { date: "2026-08-12", item_id: "pick-1", op: "add" },
-        },
+        method: "GET", headers: { cookie: `aoiblog_admin_session=${session}` }, query: { type: "favorites" },
       }, res);
       assert.equal(res.statusCode, 500);
       assert.match(res.body.error, /corrupted/i);
@@ -312,66 +307,38 @@ test("personal state rejects an invalid stored shape without overwriting it", as
   });
 });
 
-test("misses API persists create, read, and remove through the repository file", async () => {
+test("archive reads historical entries but cannot write even with an admin session", async (t) => {
   await withRepoEnv(async () => {
-    let stored = { version: 1, entries: [] };
-    let sha = "sha-0";
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = async (url, options = {}) => {
-      assert.match(String(url), /contents\/source\/news\/data\/misses\.json/);
-      if ((options.method || "GET") === "GET") {
-        return githubFileResponse(`${JSON.stringify(stored)}\n`, sha);
+    const stored = { version: 1, entries: [{ id: "historical" }] };
+    const calls = t.mock.method(globalThis, "fetch", async () => githubFileResponse(JSON.stringify(stored), "sha"));
+    const headers = { cookie: "aoiblog_admin_session=" + github.createAdminSession("admin-secret", Date.now()) };
+    for (const type of Object.keys(newsState._test.STATE_FILES)) {
+      for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+        const res = mockResponse();
+        await newsState({ method, headers, body: { type } }, res);
+        assert.equal(res.statusCode, 410);
+        assert.equal(res.headers.allow, "GET, OPTIONS");
       }
-      assert.equal(options.method, "PUT");
-      const body = JSON.parse(options.body);
-      stored = JSON.parse(Buffer.from(body.content, "base64").toString("utf8"));
-      sha = `sha-${Number(sha.split("-")[1]) + 1}`;
-      return jsonResponse({ content: { sha } });
-    };
-    try {
-      const session = github.createAdminSession("admin-secret", Date.now());
-      const headers = { cookie: `aoiblog_admin_session=${session}` };
+    }
+    assert.equal(calls.mock.callCount(), 0);
+    const res = mockResponse();
+    await newsState({ method: "GET", headers, query: { type: "misses" } }, res);
+    assert.deepEqual(res.body.data, stored);
+  });
+});
 
-      const createRes = mockResponse();
-      await newsState({
-        method: "POST",
-        headers,
-        body: {
-          type: "misses",
-          payload: {
-            date: "2026-07-15",
-            title: "遗漏事件",
-            url: "https://example.com/missed",
-            reason: "important_event",
-          },
-        },
-      }, createRes);
-      assert.equal(createRes.statusCode, 200);
-      assert.equal(stored.entries.length, 1);
-      assert.match(stored.entries[0].id, /^[0-9a-f-]{36}$/);
-
-      const readRes = mockResponse();
-      await newsState({
-        method: "GET",
-        headers,
-        query: { type: "misses" },
-      }, readRes);
-      assert.equal(readRes.statusCode, 200);
-      assert.deepEqual(readRes.body.data, stored);
-
-      const removeRes = mockResponse();
-      await newsState({
-        method: "POST",
-        headers,
-        body: {
-          type: "misses",
-          payload: { op: "remove", id: stored.entries[0].id },
-        },
-      }, removeRes);
-      assert.equal(removeRes.statusCode, 200);
-      assert.deepEqual(stored.entries, []);
-    } finally {
-      globalThis.fetch = originalFetch;
+test("login and logout scope the protected cookie to /api with an eight hour lifetime", async () => {
+  await withRepoEnv(async () => {
+    for (const method of ["POST", "DELETE"]) {
+      const res = mockResponse();
+      await adminSession({ method, headers: {}, body: { token: "admin-secret" } }, res);
+      assert.equal(res.statusCode, 200);
+      const cookie = res.headers["set-cookie"];
+      for (const field of ["Path=/api", "HttpOnly", "Secure", "SameSite=Strict", method === "POST" ? "Max-Age=28800" : "Max-Age=0"]) {
+        assert.ok(cookie.split("; ").includes(field));
+      }
+      if (method === "DELETE") assert.match(cookie, /^aoiblog_admin_session=;/);
+      assert.doesNotMatch(JSON.stringify(res.body), /admin-secret|aoiblog_admin_session/);
     }
   });
 });
@@ -1789,5 +1756,38 @@ test("category cover lookup falls back only for a missing mapping file", async (
     } finally {
       global.fetch = originalFetch;
     }
+  });
+});
+
+test("admin browser requests stay on the same host, including login and logout", async () => {
+  await withRepoEnv(async () => {
+    const headers = { host: "aoiblog.top", origin: "https://aoiblog.top", "sec-fetch-site": "same-origin" };
+    github.checkAdminOrigin({ headers });
+    for (const other of [{ origin: "https://other.example" }, { origin: "null" }, { "sec-fetch-site": "same-site" }]) {
+      for (const method of ["POST", "DELETE"]) {
+        const res = mockResponse();
+        await adminSession({ method, headers: { ...headers, ...other }, body: { token: "admin-secret" } }, res);
+        assert.equal(res.statusCode, 403);
+        assert.equal(res.headers["set-cookie"], undefined);
+      }
+    }
+    const res = mockResponse();
+    await adminSession({ method: "POST", headers, body: { token: "x".repeat(8200) } }, res);
+    assert.equal(res.statusCode, 413);
+    for (const body of ["null", "[]", [], "1"]) {
+      await assert.rejects(github.readJsonBody({ body }), { status: 400 });
+    }
+  });
+});
+
+test("repository authorization failure does not invalidate a blog session", async t => {
+  await withRepoEnv(async () => {
+    t.mock.method(globalThis, "fetch", async (_, opts) => {
+      assert.equal(opts.redirect, "error");
+      assert.ok(opts.signal instanceof AbortSignal);
+      return jsonResponse({ message: "private upstream detail" }, 401);
+    });
+    await assert.rejects(github.readTextFile("source/_posts/test.md"), e =>
+      e.status === 502 && !e.message.includes("private upstream detail"));
   });
 });

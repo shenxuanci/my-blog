@@ -31,6 +31,7 @@ async function withAdminEnv(fn) {
   const before = { ...process.env };
   const originalFetch = globalThis.fetch;
   process.env.ADMIN_TOKEN = "admin-secret";
+  process.env.TWIKOO_ADMIN_PASSWORD = "comments-secret";
   try {
     return await fn();
   } finally {
@@ -77,6 +78,69 @@ const reply = {
   isSpam: true
 };
 
+async function protection(body, auth = true) {
+  const req = request(body ? "PATCH" : "GET", body);
+  req.query = { view: "protection" };
+  if (!auth) req.headers = {};
+  const res = mockResponse();
+  await adminComments(req, res);
+  return res;
+}
+
+test("protection is admin-only and never forwards Twikoo config or secrets", async () => {
+  await withAdminEnv(async () => {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return jsonResponse({ code: 0, config: { FORBIDDEN_WORDS: "old, test,old,",
+        CAPTCHA_PROVIDER: "Turnstile", TURNSTILE_SECRET_KEY: "private", TURNSTILE_SITE_KEY: "site",
+        SMTP_PASS: "private", ADMIN_PASS: "private" }, accessToken: "private" });
+    };
+    assert.equal((await protection(null, false)).statusCode, 401);
+    assert.equal((await protection({ words: [], previous: [] }, false)).statusCode, 401);
+    assert.equal((await protection({ words: [], previous: [], ADMIN_PASS: "bad" })).statusCode, 400);
+    assert.equal((await protection({ words: ["one,two"], previous: [] })).statusCode, 400);
+    assert.equal(calls, 0);
+    const res = await protection();
+    assert.equal(res.headers["cache-control"], "no-store");
+    assert.deepEqual(res.body.data, { words: ["old", "test"], turnstileConfigured: true,
+      policyInstalled: false, manualReview: false });
+    assert.doesNotMatch(JSON.stringify(res.body), /private|accessToken|site/);
+  });
+});
+
+test("protection skips duplicate writes, refuses stale edits and reads back only the changed words", async () => {
+  await withAdminEnv(async () => {
+    const writes = [];
+    let stored = "old";
+    let persist = true;
+    globalThis.fetch = async (_, options) => {
+      const body = JSON.parse(options.body);
+      if (body.event === "SET_CONFIG") {
+        assert.equal(body.previousWords, stored);
+        writes.push(body.config);
+        if (persist) stored = body.config.FORBIDDEN_WORDS;
+        return jsonResponse({ code: 0 });
+      }
+      assert.equal(body.event, "GET_CONFIG_FOR_ADMIN");
+      return jsonResponse({ code: 0, config: { FORBIDDEN_WORDS: stored, turnstileConfigured: true, manualReview: true }, commentPolicy: "aoiblog-v1" });
+    };
+    assert.equal((await protection({ previous: ["old"], words: ["old"] })).statusCode, 200);
+    assert.equal((await protection({ previous: [], words: ["new"] })).statusCode, 409);
+    assert.equal(writes.length, 0);
+    const res = await protection({ previous: ["old"], words: ["old", " host.mw ", "host.mw"] });
+    assert.deepEqual(res.body.data.words, ["old", "host.mw"]);
+    assert.equal(res.body.data.policyInstalled, true);
+    assert.equal(res.body.data.turnstileConfigured, true);
+    assert.equal(res.body.data.manualReview, true);
+    assert.deepEqual(writes, [{ FORBIDDEN_WORDS: "old,host.mw" }]);
+    persist = false;
+    assert.equal((await protection({ previous: res.body.data.words, words: [] })).statusCode, 502);
+    assert.deepEqual(writes[1], { FORBIDDEN_WORDS: "" });
+    assert.equal(writes.length, 2);
+  });
+});
+
 test("Twikoo normalization returns only public moderation fields and plain text", () => {
   const item = twikoo.normalizeComment(root);
   assert.deepEqual(Object.keys(item).sort(), [
@@ -97,6 +161,21 @@ test("Twikoo normalization returns only public moderation fields and plain text"
   });
   assert.equal(credentialUrls.avatarUrl, "");
   assert.equal(credentialUrls.websiteUrl, "");
+});
+
+test("moderation fails closed without an independent credential", async () => {
+  await withAdminEnv(async () => {
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; };
+    for (const secret of ["", "  ", process.env.ADMIN_TOKEN]) {
+      process.env.TWIKOO_ADMIN_PASSWORD = secret;
+      const res = mockResponse();
+      await adminComments(request("POST", { page: 1, pageSize: 20 }), res);
+      assert.equal(res.statusCode, 503);
+      assert.match(res.body.error, /TWIKOO_ADMIN_PASSWORD/);
+    }
+    assert.equal(calls, 0);
+  });
 });
 
 test("normal admin pagination delegates one page and never exposes the Twikoo token", async () => {
@@ -124,8 +203,9 @@ test("normal admin pagination delegates one page and never exposes the Twikoo to
       { event: calls[0].event, page: calls[0].page, per: calls[0].per, type: calls[0].type },
       { event: "COMMENT_GET_FOR_ADMIN", page: 2, per: 20, type: "HIDDEN" }
     );
-    assert.equal(calls[0].accessToken, createHash("md5").update("admin-secret").digest("hex"));
-    assert.doesNotMatch(JSON.stringify(res.body), /admin-secret|private@example|203\.0\.113/);
+    assert.equal(calls[0].accessToken, createHash("md5").update("comments-secret").digest("hex"));
+    assert.ok(!JSON.stringify(res.body).includes(calls[0].accessToken));
+    assert.doesNotMatch(JSON.stringify(res.body), /comments-secret|admin-secret|private@example|203\.0\.113/);
     assert.equal(res.body.data.items[0].id, "root01");
   });
 });
@@ -252,6 +332,20 @@ test("moderation actions are whitelisted and replies cannot be pinned", async ()
     assert.equal(hidden.statusCode, 200);
     const mutation = calls.find((call) => call.event === "COMMENT_SET_FOR_ADMIN");
     assert.deepEqual(mutation.set, { isSpam: true });
+  });
+});
+
+test("Vercel moderation requires one acknowledged MongoDB change", async () => {
+  await withAdminEnv(async () => {
+    const ok = { acknowledged: true, matchedCount: 1, modifiedCount: 1, upsertedCount: 0 };
+    for (const updated of [ok, { ...ok, acknowledged: false }, { ...ok, modifiedCount: 0 },
+      { ...ok, matchedCount: 0 }, { ...ok, upsertedCount: 1 }, null, 2]) {
+      globalThis.fetch = async (_, options) => jsonResponse(JSON.parse(options.body).event === "COMMENT_GET_FOR_ADMIN"
+        ? { code: 0, count: 1, data: [root] } : { code: 0, updated });
+      const res = mockResponse();
+      await adminComments(request("PATCH", { id: "root01", action: "hide" }), res);
+      assert.equal(res.statusCode, updated === ok ? 200 : 502);
+    }
   });
 });
 

@@ -34,7 +34,7 @@ export function createNewsApp(options) {
   const personal = Boolean(options.personal);
   const timelineApi = options.timelineApi || win.NewsTimeline;
   const storage = createStorage(win.localStorage); const fetchFn = options.fetch || win.fetch?.bind(win) || globalThis.fetch;
-  const api = createApiClient({ fetch: fetchFn }); const app = doc.getElementById("app"); const itemIndex = new Map();
+  const api = createApiClient({ fetch: fetchFn }); const app = doc.getElementById("app");
   let pending = Promise.resolve(); let started = false; let currentRoute = null;
   const timelineState = createTimelineState(); const allState = createAllState(); const favoritesState = { type: "all" };
   let renderRequest = 0; let timelineSearchTimer = null; let timelineCaret = 0; let restoreTimelineFocus = false;
@@ -42,12 +42,6 @@ export function createNewsApp(options) {
   const trackPromise = (promise) => { pending = Promise.resolve(promise); return pending; };
   const isCurrent = (requestId) => requestId === renderRequest;
   const idle = async () => { await pending; await Promise.resolve(); };
-  const toast = (message, error = false) => { const node = doc.createElement("div"); node.className = `toast${error ? " err" : ""}`; node.textContent = message; doc.body.appendChild(node); win.setTimeout(() => node.remove(), 2600); };
-
-  function indexData(data, date) {
-    for (const bucket of [data?.items, data?.deep, data?.papers, data?.opinion]) for (const item of bucket || []) itemIndex.set(`${date}:${item.id}`, { ...item, _date: date });
-  }
-  const resolveItem = (date, id) => itemIndex.get(`${date}:${id}`);
   const personalState = () => ({ readLater: storage.get(STORAGE_KEYS.readLater), favorites: storage.get(STORAGE_KEYS.favorites), liked: storage.get(STORAGE_KEYS.liked), tracked: storage.get(STORAGE_KEYS.tracked) });
   const loadMisses = () => personal
     ? api.get("misses")
@@ -94,7 +88,7 @@ export function createNewsApp(options) {
           dataApi.daily(date),
           loadMisses(),
         ]);
-        if (!isCurrent(requestId)) return; indexData(data, date); storage.markSeen(date);
+        if (!isCurrent(requestId)) return; storage.markSeen(date);
         const select = doc.getElementById("dateSel"); if (select) { select.value = date; const option = [...select.options].find((node) => node.value === date); if (option && !option.textContent.startsWith("✓ ")) option.textContent = `✓ ${date}`; }
         app.innerHTML = renderDailyReport(data, { personal, misses: missesResult.state.entries || [], missesError: missesResult.error, hidden: storage.get(STORAGE_KEYS.hidden), ...personalState() }); announce(`已加载 ${date} 日报`, doc); currentRoute = { ...route, date }; return;
       }
@@ -109,17 +103,17 @@ export function createNewsApp(options) {
         if (!isCurrent(requestId)) return; if (select) select.value = week; app.innerHTML = renderWeeklyReport(weekly, { personal, misses: missesResult.state.entries || [], missesError: missesResult.error }); announce(`已加载 ${week} 周报`, doc); currentRoute = { ...route, week }; return;
       }
       if (route.view === "detail") {
-        const data = await dataApi.daily(route.date); if (!isCurrent(requestId)) return; indexData(data, route.date); const bucket = route.type === "deep" ? "deep" : route.type === "paper" ? "papers" : "items"; const item = (data?.[bucket] || []).find((row) => row.id === route.item);
+        const data = await dataApi.daily(route.date); if (!isCurrent(requestId)) return; const bucket = route.type === "deep" ? "deep" : route.type === "paper" ? "papers" : "items"; const item = (data?.[bucket] || []).find((row) => row.id === route.item);
         app.innerHTML = renderDetail(item, route.type, route.date, { personal, ...personalState() }); announce(item ? `已打开 ${item.title_zh || item.title}` : "找不到这条内容", doc); return;
       }
-      if (route.view === "timeline") { const tag = new URLSearchParams(win.location.search).get("tag"); if (tag) timelineState.tag = tag; const html = await renderTimeline({ dates: dailyManifest, dataApi, hidden: storage.get(STORAGE_KEYS.hidden), personal, state: timelineState, onData: (data, date) => { if (isCurrent(requestId)) indexData(data, date); }, timelineApi, now: options.now, ...personalState() }); if (!isCurrent(requestId)) return; app.innerHTML = html; if (restoreTimelineFocus) { const input = doc.getElementById("timelineSearch"); input?.focus(); input?.setSelectionRange(timelineCaret, timelineCaret); restoreTimelineFocus = false; } }
+      if (route.view === "timeline") { const tag = new URLSearchParams(win.location.search).get("tag"); if (tag) timelineState.tag = tag; const html = await renderTimeline({ dates: dailyManifest, dataApi, hidden: storage.get(STORAGE_KEYS.hidden), personal, state: timelineState, timelineApi, now: options.now, ...personalState() }); if (!isCurrent(requestId)) return; app.innerHTML = html; if (restoreTimelineFocus) { const input = doc.getElementById("timelineSearch"); input?.focus(); input?.setSelectionRange(timelineCaret, timelineCaret); restoreTimelineFocus = false; } }
       else if (route.view === "all") { const html = await renderAllDynamics({ dataApi, state: allState }); if (!isCurrent(requestId)) return; app.innerHTML = html; if (restoreAllFocus) { const input = app.querySelector('[data-all-action="search"]'); input?.focus(); input?.setSelectionRange(allCaret, allCaret); restoreAllFocus = false; } const latest = app.querySelector(".all-day[data-date]")?.dataset.date; if (latest) decoratePickedEntries({ dataApi, root: app, date: latest, stillCurrent: () => isCurrent(requestId) }); }
       else if (route.view === "topics") { const html = await renderTopics({ dataApi, personal, tracked: storage.get(STORAGE_KEYS.tracked) }); if (!isCurrent(requestId)) return; app.innerHTML = html; }
       else if (route.view === "favs") {
         if (!personal) { app.innerHTML = '<section><h1>收藏</h1><div class="empty" role="status">登录后可查看收藏</div></section>'; }
-        else { const html = await renderFavorites({ storage, dataApi, api, personal, state: favoritesState, isCurrent: () => isCurrent(requestId), onData: indexData, ...personalState() }); if (!isCurrent(requestId)) return; app.innerHTML = html; }
+        else { const html = await renderFavorites({ storage, dataApi, api, personal, state: favoritesState, isCurrent: () => isCurrent(requestId), ...personalState() }); if (!isCurrent(requestId)) return; app.innerHTML = html; }
       }
-      else { win.history.replaceState({}, "", routeUrl({ view: "timeline" })); const html = await renderTimeline({ dates: dailyManifest, dataApi, hidden: storage.get(STORAGE_KEYS.hidden), personal, state: timelineState, onData: indexData, timelineApi, now: options.now, ...personalState() }); if (requestId === renderRequest) app.innerHTML = html; }
+      else { win.history.replaceState({}, "", routeUrl({ view: "timeline" })); const html = await renderTimeline({ dates: dailyManifest, dataApi, hidden: storage.get(STORAGE_KEYS.hidden), personal, state: timelineState, timelineApi, now: options.now, ...personalState() }); if (requestId === renderRequest) app.innerHTML = html; }
     } catch (error) {
       if (!isCurrent(requestId)) return;
       app.innerHTML = '<div class="empty" role="alert"></div>';
@@ -150,8 +144,8 @@ export function createNewsApp(options) {
     app.addEventListener("input", (event) => { if (event.target.matches('[data-timeline-action="search"]')) { timelineState.query = event.target.value.trim(); timelineCaret = event.target.selectionStart ?? timelineState.query.length; restoreTimelineFocus = true; renderRequest++; win.clearTimeout(timelineSearchTimer); const delayed = new Promise((resolve) => { timelineSearchTimer = win.setTimeout(() => Promise.resolve(renderRoute()).finally(resolve), 120); }); trackPromise(delayed); } else if (event.target.matches('[data-all-action="search"]')) { allState.query = event.target.value.trim(); allCaret = event.target.selectionStart ?? allState.query.length; restoreAllFocus = true; renderRequest++; win.clearTimeout(allSearchTimer); const delayed = new Promise((resolve) => { allSearchTimer = win.setTimeout(() => Promise.resolve(renderRoute()).finally(resolve), 120); }); trackPromise(delayed); } });
     app.addEventListener("change", (event) => { if (event.target.matches('[data-all-action="source"]')) { allState.source = event.target.value; rerender(); } });
     win.addEventListener("popstate", () => rerender());
-    installPersonalActions(app, { storage, api, resolveItem, rerender, trackPromise, toast, onFavoriteChange: ({ removed, button }) => { if (removed && currentRoute?.view === "favs") button.closest("article")?.remove(); } });
-    installTopicInteractions(app, { onTrack: (eventId, next, date) => { const tracked = storage.get(STORAGE_KEYS.tracked); const hadOverride = Object.hasOwn(tracked, eventId); const previous = tracked[eventId]; tracked[eventId] = next; storage.set(STORAGE_KEYS.tracked, tracked); trackPromise(api.postFeedback({ date, item_id: eventId, title: "", category: "", action: next ? "track" : "untrack", event_id: eventId }).then(() => rerender()).catch((error) => { const current = storage.get(STORAGE_KEYS.tracked); if (hadOverride) current[eventId] = previous; else delete current[eventId]; storage.set(STORAGE_KEYS.tracked, current); toast(error.message, true); return rerender(); })); } });
+    installPersonalActions(app, { storage, rerender });
+    installTopicInteractions(app);
     installSearch({ input: doc.getElementById("searchInput"), results: doc.getElementById("searchRes"), dataApi, trackPromise });
     if (personal) { doc.querySelectorAll("[data-personal-nav]").forEach((fav) => { fav.hidden = false; }); const read = doc.getElementById("readLaterBtn"); if (read) read.hidden = false; installReadLater({ button: read, drawer: doc.getElementById("rlDrawer"), api, storage, trackPromise }); }
   }

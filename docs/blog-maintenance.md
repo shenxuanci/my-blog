@@ -57,7 +57,8 @@
 
 | 变量 | 用途 |
 | --- | --- |
-| `ADMIN_TOKEN` | 后台登录口令、会话签名和 Twikoo 管理凭据来源 |
+| `ADMIN_TOKEN` | 后台登录口令和会话签名 |
+| `TWIKOO_ADMIN_PASSWORD` | 独立的 Twikoo 管理口令，仅供服务端代理使用 |
 | `GITHUB_TOKEN` | GitHub contents 写权限 |
 | `GITHUB_OWNER` | 目标仓库 owner；可由部署环境推导 |
 | `GITHUB_REPO` | 目标仓库名；可由部署环境推导 |
@@ -72,13 +73,21 @@
 - `api/adminSettings.js`：读取和更新站点设置。
 - `api/adminUpload.js`：校验并上传图片。
 - `api/adminComments.js`：代理 Twikoo 评论管理。
-- `api/newsState.js`：读写日报反馈、收藏、稍后读和漏读。
+- `api/newsState.js`：只读查询日报反馈、收藏、稍后读和漏读，写回已关闭。
 
 `api/vocab.js` 已删除；单词本历史数据只为恢复能力保留，不存在可写端点。
 
-浏览器后台使用 `scope=admin` 的签名会话；脚本或 CLI 可以使用 `Authorization: Bearer <ADMIN_TOKEN>`。两条认证路径校验同一个口令并共享失败计数。高权限写接口只接受 admin 会话；日报个人状态接口接受签名个人会话。
+浏览器后台使用 `scope=admin` 的签名会话；脚本或 CLI 可以使用 `Authorization: Bearer <ADMIN_TOKEN>`。两条认证路径校验同一个口令并共享失败计数。日报个人状态写入已停用。
 
 所有 JSON 接口先检查请求体大小和 JSON 结构，响应带 `Cache-Control: no-store`。后台和日报 CSP、URL 校验、HTML 转义以及 `Object.hasOwn` 白名单检查属于纵深防御，修改相关代码时必须保留并运行 API 回归。
+
+### 登录与部署检查
+
+登录仅在会话接口明确返回 401 和 Unauthorized 时提示口令错误。429 按 Retry-After 等待，服务故障先查部署和生产环境配置。静态预览不提供登录 API。保留八小时会话和单实例登录限流，不保证多个实例共享计数。
+
+博客和评论服务的生产凭据仅用于 Production。博客无需连接 MongoDB。环境范围调整后核查新部署，旧部署另行核查。GitHub Actions 默认只读，main 禁止强推和删除，保留后台直接发布。
+
+公开页由 `scripts/public-vendor.js` 按锁文件生成本地主题资源。升级依赖时核对 Fluid 路径、许可证和实际构建结果。Bootstrap 4 已停止支持，跨大版本迁移需单独验证。公开页强制限制对象、基址和嵌入来源，脚本元素允许同源、内联及 Turnstile，禁用内联事件属性。其余完整 CSP 仍作为 Report-Only 候选，未配置报告收集。发布前在隔离预览检查文章、留言板、搜索、复制和 Turnstile。后台和日报沿用各自的强制策略。
 
 ## Twikoo 评论
 
@@ -90,7 +99,21 @@
 
 后台评论管理只向浏览器返回脱敏字段，关键词搜索只覆盖昵称、正文、公开网站和评论 path。隐藏是可恢复状态；永久删除顶层评论前会检查回复，但检查与删除不是事务，有讨论内容时优先隐藏。
 
-评论代理固定连接上述 Twikoo 主机、拒绝重定向并限制总超时。Twikoo 管理访问令牌由 `ADMIN_TOKEN` 按其非腾讯云协议派生，等同管理凭据；轮换后台口令时应先备份评论数据，在受控环境同步更新 Twikoo 管理密码和 Vercel `ADMIN_TOKEN`，全程不得输出摘要或明文。
+评论代理固定连接上述 Twikoo 主机、拒绝重定向并限制总超时。Twikoo 管理令牌等同管理凭据，不得输出摘要或明文。隐藏或恢复返回异常时先刷新检查实际状态。Vercel 版返回 MongoDB UpdateResult，代理要求已确认且匹配、修改各一条，也兼容数字 1。
+
+### 评论防护部署
+
+1. 先在受控存储中备份 MongoDB 评论和配置、保存两项目上一个部署版本，在隔离库验证恢复、评论数和回复关系。预览环境不得接入生产写入凭据。验证失败时停止切换。
+2. 当前候选服务使用独立私有仓库 `shenxuanci/aoiblog-twikoo` 的 1.7.24 版本，博客客户端仍为 1.7.4。按候选仓库 README 使用 Node 24 验证，不叠加旧版补丁。数据库运行账号仅授权指定集群的评论库，避免跨库权限。先核实部署出口能否稳定加入允许列表，再收紧网络。博客项目不需要 MongoDB 连接串。
+3. 在该服务的 MongoDB 库执行 `db.comment_rate.createIndex({expiresAt:1},{expireAfterSeconds:0})`。每个通过验证的 IP 使用三个原子占位，每个占位 60 秒，键为 HMAC 摘要。验证后写入失败也占用一次。保留原有全站总量限制。
+4. Cloudflare 创建 Managed 小组件，仅允许 `aoiblog.top`。在独立评论项目的 Production 环境以 Secret 保存 `TURNSTILE_SITE_KEY` 和 `TURNSTILE_SECRET_KEY`。服务端固定使用 Turnstile，仅公开站点公钥。检查部署日志中的 Comment production preflight passed。验证服务端能读取 Vercel 可信 IP 头和正式 Origin。隔离测试使用模拟 Siteverify 和独立密钥，不能把测试密钥用在生产。
+5. 公开页面只挂载访客评论和页脚。移除齿轮不改变独立服务的接口权限。进入博客后台「评论管理 → 评论防护」，按行编辑待审词。「添加推广样本词」仅将 `host.mw` 和推广长句追加到草稿。点击保存后回读确认，删除词条也需保存。原生匹配正文和昵称，独立服务将同一词表用于主页，并从公开查询排除隐藏记录。不要开启全量人工审核或把这些规则写入 BLOCKED_WORDS。
+6. 受控切换时将 Twikoo 管理密码轮换成独立随机值，同步配置博客生产环境 `TWIKOO_ADMIN_PASSWORD`，保留博客 `ADMIN_TOKEN`。单独轮换博客口令会使旧会话失效。先确认服务端验证配置就绪，再发布博客。两边协调切换期间可能短暂无法投稿或审核。博客客户端由 Hexo 从锁定的 npm 包构建。升级时复核验证码加载、失败重试和草稿保留。
+7. 验收匿名发言、回复、技术链接直发、广告隐藏与恢复、第四次限流、验证失败保留输入、预览只读和历史评论路径。仅生产别名公开页面 GET/HEAD 由 middleware.js 返回 307。故障时将两项目回滚到已验证的兼容部署，保留独立口令，禁止恢复旧共用口令。不能确保验证有效时先暂停写入。
+
+后台通过 `/api/adminComments?view=protection` 读取防护摘要。PATCH 只接受原词表 previous 和目标词表 words，服务端仅写 FORBIDDEN_WORDS。发现旧值冲突时重新加载再编辑。候选服务只返回词表和防护布尔值，写入时再次校验原词表，并以原值为数据库更新条件。旧服务不保证原子比较写入。Turnstile 配置齐全、服务端返回策略版本均不能证明运行效果，仍需隔离验证。不要把原始管理配置返回浏览器。
+
+后台登录失败计数只在当前实例内有效。[Vercel WAF](https://vercel.com/docs/vercel-firewall/vercel-waf/rate-limiting#response-conditions) 的 Hobby 套餐不支持仅统计 401 响应，保留应用层 15 分钟限制，避免把正常登录计入失败次数。
 
 ## 前端维护入口
 

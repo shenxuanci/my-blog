@@ -2,6 +2,17 @@
 
 'use strict';
 
+const { readFileSync } = require('node:fs');
+const { buildClient } = require('../tools/twikoo-client');
+hexo.extend.generator.register('twikoo-client', () => {
+  const file = require.resolve('twikoo');
+  return [
+    { path: 'js/twikoo-1.7.4.js', data: buildClient(readFileSync(file, 'utf8')) },
+    { path: 'js/twikoo.all.min.js.LICENSE.txt', data: readFileSync(file + '.LICENSE.txt', 'utf8')
+      + '\n' + readFileSync(require.resolve('twikoo/LICENSE'), 'utf8') }
+  ];
+});
+
 // 覆盖 Fluid 的评论注入点，让 Twikoo 的 path 由每篇文章的 front-matter 决定。
 //
 // 背景：Fluid 自带模板把 path 写成 `path: '<%= theme.twikoo.path %>'`（带引号且转义），
@@ -18,7 +29,7 @@ const TWIKOO_VIEW = `<% if ((!is_post() && !is_page()) || (is_post() && theme.po
     <div id="twikoo"></div>
     <script type="text/javascript">
       Fluid.utils.loadComments('#comments', function() {
-        Fluid.utils.createScript('<%= url_join(theme.static_prefix.twikoo, 'twikoo.all.min.js') %>', function() {
+        Fluid.utils.createScript('/js/twikoo-1.7.4.js', function() {
           twikoo.init({
             envId: '<%= theme.twikoo.envId %>',
             <% if (theme.twikoo.region) { %>region: '<%= theme.twikoo.region %>',<% } %>

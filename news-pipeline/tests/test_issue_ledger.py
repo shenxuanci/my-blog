@@ -1304,19 +1304,23 @@ def run_prepare_rollout_review(tmp_path, shadow_text=None):
 def test_workflow_permissions_are_minimal_and_publication_stage_is_unchanged():
     jobs = workflow()["jobs"]
 
-    assert jobs["generate"]["permissions"] == {"contents": "write"}
+    assert jobs["generate"]["permissions"] == {"contents": "read"}
+    assert jobs["publish"]["permissions"] == {"contents": "write"}
+    assert jobs["publish"]["needs"] == ["generate"]
+    assert "inputs.mode == 'publish'" in jobs["publish"]["if"]
     assert jobs["shadow"]["permissions"] == {"contents": "read"}
     assert jobs["rollout-review"]["permissions"] == {
         "contents": "read", "issues": "write"
     }
-    commit = step_named(jobs["generate"], "Commit and push")["run"]
+    commit = step_named(jobs["publish"], "Commit and push")["run"]
     assert "git add source/news/data" in commit
+    assert ":(exclude)source/news/data/**" in commit
     assert "git add ." not in commit
     assert "git add -A" not in commit
 
 
 def test_publish_date_extraction_cannot_abort_after_push_under_pipefail():
-    commit = step_named(workflow()["jobs"]["generate"], "Commit and push")["run"]
+    commit = step_named(workflow()["jobs"]["publish"], "Commit and push")["run"]
 
     assert "published_date=" in commit
     assert "source/news/data/manifest.js" in commit
@@ -1448,8 +1452,8 @@ def test_deploy_check_shell_syntax_is_valid_when_bash_is_available():
 
     subprocess.run(
         [bash, "--noprofile", "--norc", "-n"],
-        input=deploy_check_script(),
-        text=True,
+        # Preserve LF on Windows when checking the Linux workflow.
+        input=deploy_check_script().encode("utf-8"),
         check=True,
     )
 
@@ -1525,7 +1529,7 @@ def test_review_checks_open_issue_before_dependencies_or_judge():
     install_index = names.index("Install review dependencies")
     judge_index = names.index("Evaluate rollout")
 
-    assert review["needs"] == ["generate", "shadow-policy", "shadow"]
+    assert review["needs"] == ["generate", "publish", "shadow-policy", "shadow"]
     assert review["if"] == (
         "${{ always() && github.ref == 'refs/heads/main' && "
         "(github.event_name == 'schedule' || inputs.mode == 'publish') }}")
@@ -1544,7 +1548,7 @@ def test_generate_failure_or_missing_evidence_skips_judge_but_syncs_ledger():
     judge = step_named(review, "Evaluate rollout")
     sync = step_named(review, "Update rollout issue ledger")
 
-    assert prepare["env"]["GENERATE_RESULT"] == "${{ needs.generate.result }}"
+    assert prepare["env"]["GENERATE_RESULT"] == "${{ needs.generate.result == 'success' && needs.publish.result || needs.generate.result }}"
     assert "judge_ready" in prepare["run"]
     assert "steps.prepare.outputs.judge_ready == 'true'" in judge["if"]
     assert "steps.issue.outputs.open == 'true'" in sync["if"]

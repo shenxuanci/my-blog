@@ -1,5 +1,6 @@
 const {
   ADMIN_SESSION_COOKIE,
+  checkAdminOrigin,
   createAdminSession,
   createHttpError,
   readJsonBody,
@@ -25,16 +26,17 @@ async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   try {
+    checkAdminOrigin(req);
     if (req.method === 'POST') {
       const retryAfter = retryAfterSeconds(req);
       if (retryAfter) {
         res.setHeader('Retry-After', String(retryAfter));
         throw createHttpError(429, 'Too many login attempts');
       }
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, 8192);
       const expected = process.env.ADMIN_TOKEN;
       if (!expected) throw createHttpError(500, 'ADMIN_TOKEN is not configured');
-      const supplied = String(body.token || '');
+      const supplied = typeof body.token === 'string' ? body.token : '';
       const crypto = require('crypto');
       const a = Buffer.from(supplied);
       const b = Buffer.from(expected);
