@@ -8,17 +8,18 @@ import policy from '../tools/twikoo-policy.cjs';
 import client from '../tools/twikoo-client.js';
 
 test('only public GET and HEAD on the production alias redirect', () => {
-  const alias = 'https://my-blog-sable-omega.vercel.app';
-  for (const method of ['GET', 'HEAD']) {
-    const res = middleware(new Request(alias + '/guestbook/?a=1', { method }));
-    assert.equal(res.status, 307);
-    assert.equal(res.headers.get('location'), 'https://aoiblog.top/guestbook/?a=1');
+  for (const alias of ['https://my-blog-sable-omega.vercel.app', 'https://www.aoiblog.top']) {
+    for (const method of ['GET', 'HEAD']) {
+      const res = middleware(new Request(alias + '/guestbook/?a=1', { method }));
+      assert.equal(res.status, 307);
+      assert.equal(res.headers.get('location'), 'https://aoiblog.top/guestbook/?a=1');
+    }
+    for (const url of [alias + '/api/adminSession', alias + '/admin/', alias + '/js/a.js',
+      'https://aoiblog.top/', 'https://preview.vercel.app/']) {
+      assert.equal(middleware(new Request(url)).headers.get('location'), null);
+    }
+    assert.equal(middleware(new Request(alias, { method: 'POST' })).headers.get('location'), null);
   }
-  for (const url of [alias + '/api/adminSession', alias + '/admin/', alias + '/js/a.js',
-    'https://aoiblog.top/', 'https://preview.vercel.app/']) {
-    assert.equal(middleware(new Request(url)).headers.get('location'), null);
-  }
-  assert.equal(middleware(new Request(alias, { method: 'POST' })).headers.get('location'), null);
 });
 
 test('profile review follows the editable word list, including removal', () => {

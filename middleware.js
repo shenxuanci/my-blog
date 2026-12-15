@@ -6,7 +6,7 @@ export const config = {
 
 export default function middleware(request) {
   const url = new URL(request.url);
-  if (url.hostname !== 'my-blog-sable-omega.vercel.app' ||
+  if (!['my-blog-sable-omega.vercel.app', 'www.aoiblog.top'].includes(url.hostname) ||
       !['GET', 'HEAD'].includes(request.method) ||
       /^\/(?:admin|api|_vercel|\.well-known)(?:\/|$)/i.test(url.pathname) ||
       !/(?:\/|\.html?|\/[^/.]+)$/i.test(url.pathname)) {
