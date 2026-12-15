@@ -1,9 +1,9 @@
 # Aoitsuki Blog
 
-Aoitsuki 的个人博客与每日新闻日报。公开站点采用 `Hexo + Fluid` 生成静态页面，Vercel 负责部署和少量写回 API。
+Aoitsuki 的个人博客与日报归档。Hexo 和 Fluid 生成静态页面，Vercel 分别托管博客后台 API 和独立的 Twikoo 服务。
 
-- 生产主域：<https://www.aoiblog.top>
-- 在线后台：`/admin/`
+- 生产主域：<https://aoiblog.top>
+- [在线后台](https://aoiblog.top/admin/) 的「评论管理 → 评论防护」可查看配置状态和编辑待审词。
 - 日报历史阅读：`/news/`。生成和定时检查保持停用，个人记录只读。
 - Node.js：`24.x`
 - 日报管线：Python `3.12`
@@ -11,7 +11,7 @@ Aoitsuki 的个人博客与每日新闻日报。公开站点采用 `Hexo + Fluid
 ## 快速开始
 
 ```powershell
-npm install
+npm ci
 npm run dev
 ```
 
@@ -53,7 +53,7 @@ npm run dev
 - 修改日报评分、阈值、内容生成或成本护栏：编辑 `news-pipeline/config.yaml`。
 - 修改日报前端：编辑 `source/news/index.html`、`source/news/news.css` 或 `source/news/js/`。
 - 维护兴趣画像：只编辑 `source/news/data/interest_profile.md` 中以 `- ` 开头的要点。
-- 保留日报历史数据与个人状态，不新增写回。手动运行管线或重新启用前先处理 Python 依赖告警。
+- 保留日报历史数据与个人状态，不新增写回。重新启用前先复查依赖并运行离线回归。
 
 博客发布、后台、API、评论与永久链接兼容详见 [博客维护手册](docs/blog-maintenance.md)。日报管线、数据、页面和字体维护详见 [日报维护手册](docs/news-maintenance.md)。
 
@@ -72,9 +72,9 @@ GITHUB_BRANCH
 
 `GITHUB_OWNER` / `GITHUB_REPO` 可由 Vercel 的仓库环境推导，`GITHUB_BRANCH` 默认 `main`。所有凭证只进入部署环境变量，不得写入代码、文档或提交。
 
-发布前请先按[评论防护部署说明](docs/blog-maintenance.md#评论防护部署)配置独立 Twikoo 服务和 Turnstile。缺少验证配置时无法提交新评论，缺少独立管理密码时后台无法管理评论。
+博客项目不需要数据库连接串或 Turnstile 私钥。两个项目的配置分工和发布验收见[评论防护部署说明](docs/blog-maintenance.md#评论防护部署)。
 
-每日新闻工作流使用仓库 Secrets `STEPFUN_API_KEY`、`DEEPSEEK_API_KEY`，自建 RSSHub 源还需要 `RSSHUB_BASE` 与 `RSSHUB_KEY`；质量台账 Issue 号使用仓库变量 `LEDGER_ISSUE`。部署探测的自愈能力需要 `VERCEL_DEPLOY_HOOK`。
+仅在恢复日报时需要以下配置。日报工作流使用仓库 Secrets `STEPFUN_API_KEY`、`DEEPSEEK_API_KEY`，自建 RSSHub 源还需要 `RSSHUB_BASE` 与 `RSSHUB_KEY`；质量台账 Issue 号使用仓库变量 `LEDGER_ISSUE`。部署探测的自愈能力需要 `VERCEL_DEPLOY_HOOK`。
 
 ## 验证
 

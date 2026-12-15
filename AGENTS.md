@@ -6,7 +6,8 @@
 
 - 这是一个 Hexo + Fluid + Vercel 静态博客项目。
 - 文章 Markdown 位于 `source/_posts/`。
-- Vercel API 路由位于 `api/`，用于在线后台发布、设置与评论管理，以及日报反馈、收藏、稍后读与漏读写回。
+- Vercel API 路由位于 `api/`，用于在线后台发布、设置与评论管理，以及已登录用户的日报个人状态只读查询。日报生成和定时检查保持停用。
+- 评论管理仅在博客后台提供。评论服务独立部署，主域名、凭据和联调边界见 [博客维护手册](docs/blog-maintenance.md#评论防护部署)。
 - 在线后台页面位于 `source/admin/index.html`。
 - 每日日报静态页位于 `source/news/`，数据由 `news-pipeline/` 生成。
 - 维护规范放在 `docs/`，历史重构记录放在 `docs/archive/`。
@@ -77,4 +78,4 @@
 - 使用简短的英文提交信息。
 - 除非用户明确要求，否则不要执行 `git push`。
 - 除非用户明确要求，否则不要回退用户自己的改动。
-- 唯一例外：`.github/workflows/daily-news.yml` 可以每日自动 commit + push `main` 分支上的 `source/news/data/`，不得扩大到其他分支或路径。
+- 唯一例外：`.github/workflows/daily-news.yml` 仅在明确恢复调度后可以每日自动 commit + push `main` 分支上的 `source/news/data/`，不得扩大到其他分支或路径。
