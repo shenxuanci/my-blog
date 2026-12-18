@@ -174,6 +174,35 @@ test('an unconfirmed write keeps the draft instead of reporting success', async 
   assert.ok(el('Publish').disabled);
 });
 
+test('declining an outdated draft keeps removed items out of the preview and publish payload', async t => {
+  const visible = { type: '修复', text: '目录滚动' };
+  const removed = { type: '优化', text: '后台编辑器' };
+  const writes = [];
+  const days = {};
+  const { editor, window, el } = await openEditor(t, async (_, options) => {
+    if (options.method) writes.push(JSON.parse(options.body));
+    return { days, sha: 'current' };
+  });
+  const date = el('Date').value;
+  const key = 'aoiblog:changelog:' + date;
+  const warnings = [];
+  window.confirm = question => { warnings.push(question); return false; };
+  for (const current of [[], [visible]]) {
+    if (current.length) days[date] = current;
+    const previous = [...current, removed];
+    const draft = JSON.stringify({ base: previous, rows: previous });
+    window.localStorage.setItem(key, draft);
+    await editor.load();
+    assert.match(warnings.pop(), /远端日志已变化/);
+    el('Review').click();
+    assert.doesNotMatch(el('Preview').textContent, /后台编辑器/);
+    assert.equal(el('Publish').disabled, !current.length);
+    if (current.length) await el('Publish').onclick();
+    assert.equal(window.localStorage.getItem(key), draft);
+  }
+  assert.deepEqual(writes, [{ date, sha: 'current', entries: [visible] }]);
+});
+
 test('declining draft replacement once allows typing without repeated prompts', async t => {
   const { editor, window, el } = await openEditor(t, async () => ({ days: {}, sha: 'current' }));
   const key = 'aoiblog:changelog:' + el('Date').value;

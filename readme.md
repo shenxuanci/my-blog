@@ -3,7 +3,7 @@
 Aoitsuki 的个人博客与日报归档。Hexo 和 Fluid 生成静态页面，Vercel 分别托管博客后台 API 和独立的 Twikoo 服务。
 
 - 生产主域：<https://aoiblog.top>
-- [更新日志](https://aoiblog.top/changelog/) 按日期记录功能新增、体验优化和问题修复，详见[后台维护与冲突处理](docs/blog-maintenance.md#更新日志)。
+- [更新日志](https://aoiblog.top/changelog/) 只记录访客能直接感知的功能新增、体验优化和问题修复，详见[收录标准与发布流程](docs/blog-maintenance.md#更新日志)。
 - [在线后台](https://aoiblog.top/admin/) 的「评论管理 → 评论防护」可查看配置状态和编辑待审词。
 - 日报历史阅读：`/news/`。生成和定时检查保持停用，个人记录只读。
 - Node.js：`24.x`
