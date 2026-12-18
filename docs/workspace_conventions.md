@@ -11,16 +11,17 @@
 | **根目录 `/`** | 项目级配置与规范文档 | 仅限全局配置（如 `package.json`, `_config.yml`, `_config.fluid.yml`）和全局规范文档（`CLAUDE.md`, `AGENTS.md`, `readme.md`, `CONTEXT.md`）。绝不能放具体业务代码、测试文件、临时记忆或一次性 skill 清单。 |
 | **`/source`** | Hexo 内容源 | 所有博客内容存放于此，Hexo 构建时以这里为入口。 |
 | ├── `/source/_posts` | 文章 Markdown | 文件名格式 `YYYY-MM-DD-slug.md`，包含 front matter（title, date, categories, index_img 等）。 |
+| ├── `/source/_data` | Hexo 构建数据 | 分类封面映射与[更新日志](blog-maintenance.md#更新日志)。 |
 | ├── `/source/images` | 图片资源 | 存放博客文章插图、头像等（如 `my-avatar.jpg`, `img_*.png`），含 `covers/` 子目录。 |
-| ├── `/source/admin` | 在线后台页面 | 存放 `index.html`、编辑与评论辅助脚本及自托管解析器，通过 `/admin/` 访问。 |
+| ├── `/source/admin` | 在线后台页面 | 存放 `index.html`、文章编辑、更新日志与评论辅助脚本及自托管解析器，通过 `/admin/` 访问。 |
 | ├── `/source/js` & `/source/css` | 自定义前端脚本和样式 | 存放如 `aoiblog-home.js`、`aoiblog-home.css` 等自定义资源。 |
 | ├── `/source/about` | 关于页面 | 存放 `index.md`。 |
 | ├── `/source/friends` | 友情链接页面 | 存放 `index.md`。 |
 | ├── `/source/guestbook` | 留言板页面 | 存放 `index.md`。 |
 | ├── `/source/news` | 每日日报静态页 | `index.html` 只保留语义页面骨架，`news.css` 存放独立样式，`js/` 存放原生 ES Modules，`fonts/` 只存上线所需的 WOFF2、生成 CSS 和字体许可证，`data/` 保留管线历史产物及只读个人状态。个人状态文件虽由 Hexo `exclude` 与 `.vercelignore` 排除出静态部署，仍以公开 Git 仓库为后端，不得写入秘密或可识别个人身份的信息。可人工维护 `source/news/data/interest_profile.md` 的兴趣画像要点，归档期间不新增写回。 |
-| **`/api`** | Vercel Serverless 接口 | 后端业务逻辑。**一个文件对应一个明确的接口职责**。包括后台文章、设置、会话、上传、评论管理和日报个人状态只读查询；非接口逻辑不要放进这里。 |
+| **`/api`** | Vercel Serverless 接口 | 后端业务逻辑。**一个文件对应一个明确的接口职责**。包括后台文章、更新日志、设置、会话、上传、评论管理和日报个人状态只读查询；非接口逻辑不要放进这里。 |
 | **`/tools`** | 迁移和维护工具 | 存放如 `clean-post-inline-styles.mjs`、字体字符清单与生成脚本等一次性或维护工具；字体源 OTF 和工具中间产物不得入库。 |
-| **`/tests`** | 文章页与后台的 Node 回归 | 只放 `npm run test:post` 的套件（当前为 `test_post_reading.mjs`、`test_admin_editor.mjs`、`test_admin_comments.mjs`、`test_comment_security.mjs`），命名 `test_<范围>.mjs`。日报相关测试一律归 `/news-pipeline/tests`；这里不放临时调试脚本，用完即删。 |
+| **`/tests`** | 博客页面与后台的 Node 回归 | 按 `test_<范围>.mjs` 命名。前端回归由 `npm run test:post` 执行，`test_changelog_api.mjs` 随 `npm run test:news` 执行。套件清单见 `package.json`。日报测试归 `/news-pipeline/tests`。 |
 | **`/scripts`** | Hexo 构建期扩展 | Hexo 启动时自动加载的脚本，如 `twikoo-path.js` 覆盖主题注入点。只放构建期逻辑，前端资源仍归 `/source/js` 与 `/source/css`。 |
 | **`/news-pipeline`** | 每日日报生成管线 | Python 管线、新闻源、评分配置和测试。改日报生成逻辑只在这里动手。 |
 | **`/.github/workflows`** | GitHub Actions | 仅存放仓库自动化工作流：每日生成与云端五项质量台账 `daily-news.yml`、手动只读夹具质量探针 `objectivity-acceptance.yml`、人工复核回填 `rollout-manual-review.yml`、台账缺口检测 `rollout-heartbeat.yml`。生成和定时检查已停用。恢复后只有 `daily-news.yml` 允许自动 push，且仅限 `main` 分支上的 `source/news/data/`（commit 步骤同时判 `github.ref`，并显式 `git push origin HEAD:main`）。 |

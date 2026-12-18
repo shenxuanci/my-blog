@@ -3,6 +3,7 @@
 Aoitsuki 的个人博客与日报归档。Hexo 和 Fluid 生成静态页面，Vercel 分别托管博客后台 API 和独立的 Twikoo 服务。
 
 - 生产主域：<https://aoiblog.top>
+- [更新日志](https://aoiblog.top/changelog/) 按日期记录功能新增、体验优化和问题修复，详见[后台维护与冲突处理](docs/blog-maintenance.md#更新日志)。
 - [在线后台](https://aoiblog.top/admin/) 的「评论管理 → 评论防护」可查看配置状态和编辑待审词。
 - 日报历史阅读：`/news/`。生成和定时检查保持停用，个人记录只读。
 - Node.js：`24.x`
@@ -21,17 +22,18 @@ npm run dev
 | --- | --- |
 | `npm run dev` | 启动 Hexo 本地开发服务器 |
 | `npm run build` | 清理并生成 `dist/` |
-| `npm run preview` | 本地预览生成站点 |
-| `npm run test:post` | 文章阅读页、后台编辑器与评论回归 |
+| `npm run preview` | 与 `dev` 相同，启动 Hexo 本地服务器 |
+| `npm run test:post` | 文章阅读页、更新日志、后台编辑器与评论回归 |
 | `npm run test:news` | 日报前端、后台 API 与安全边界回归 |
 
-日报 Python 依赖、离线验证和手动运行方式见 [日报维护手册](docs/news-maintenance.md)。
+本地 Hexo 服务器可预览 `/changelog/`，不提供 Vercel 后台 API。日报 Python 依赖、离线验证和手动运行方式见 [日报维护手册](docs/news-maintenance.md)。
 
 ## 项目地图
 
 | 路径 | 职责 |
 | --- | --- |
 | `source/_posts/` | 文章 Markdown，文件名为 `YYYY-MM-DD-slug.md` |
+| `source/_data/` | 分类封面映射与更新日志数据 |
 | `source/images/` | 图片与文章封面 |
 | `source/js/`、`source/css/` | 博客自定义前端资源 |
 | `source/admin/` | 在线后台页面 |

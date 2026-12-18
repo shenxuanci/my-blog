@@ -34,13 +34,33 @@
 
 | 内容 | 维护入口 |
 | --- | --- |
-| 站点标题、副标题、首页标语、页脚、关于页简介、导航显示名 | `/admin/` 的“站点设置” |
+| 站点标题、副标题、首页标语、页脚、关于页简介及首页、归档、分类、关于、友链、留言的导航名称 | `/admin/` 的“站点设置” |
 | 域名、语言、构建目录 | `_config.yml` |
-| 导航链接、图标、头像、背景图、主题开关 | `_config.fluid.yml` |
+| 更新日志与日报的导航名称、导航链接、图标、头像、背景图、主题开关 | `_config.fluid.yml` |
 | 关于、友链、留言板正文 | `source/about/`、`source/friends/`、`source/guestbook/` |
 | 分类默认封面 | `source/_data/category-covers.json` |
 
 站点设置中的展示文本按纯文本保存。导航名和 YAML 文本字段的校验属于构建安全边界，不要绕过后台校验直接写入不受支持的引号、反斜杠、控制字符或换行结构。
+
+## 更新日志
+
+在 `/admin/` 选择「更新日志」，默认打开北京时间当天。每条选择新增、优化或修复，填写单行纯文本。调整顺序后预览，改动后须重新预览。**发布会替换该日全部条目**，删除整日经确认后直接提交。
+
+- 草稿按日期保存在当前浏览器的 `localStorage`，退出登录后仍保留。共享设备上请主动放弃草稿。若提示未保存或其他标签页已修改，先复制当前内容，再刷新核对。
+- 遇到版本冲突或无法确认提交结果，先刷新并核对远端当天内容。缺少改动时再恢复草稿、合并差异并重新预览，避免重复发布或覆盖他人修改。
+- 提交成功后等待 Vercel 部署，在 `/changelog/` 核对日期、条目顺序和年份跳转。公开页由 `scripts/changelog.js` 静态生成，不进入文章归档，不加载评论区。
+
+### 数据与接口
+
+`/api/adminChangelog` 仅读写 `source/_data/changelog.json`。文件按 `YYYY-MM-DD` 映射到非空条目数组，每条包含 `type` 和 `text`。后台预览和构建共用 `source/admin/changelog-view.js`，API 也使用其中的校验函数。
+
+| 方法 | 请求与结果 |
+| --- | --- |
+| GET | 返回 `data.days` 和整份文件的 `data.sha` |
+| POST | 提交 `date`、`entries` 和 `sha`，新增或替换当日记录 |
+| DELETE | 提交 `date` 和 `sha`，删除当日记录 |
+
+写入成功返回最新数据和 SHA。其他日期的修改也会改变文件 SHA，旧版本写入返回 HTTP 409。
 
 ## 永久链接与旧站兼容
 
@@ -70,6 +90,7 @@
 
 - `api/adminSession.js`：建立、探测和退出后台会话。
 - `api/adminArticles.js`：读取、发布、编辑和删除文章。
+- `api/adminChangelog.js`：按日期维护[更新日志](#更新日志)。
 - `api/adminSettings.js`：读取和更新站点设置。
 - `api/adminUpload.js`：校验并上传图片。
 - `api/adminComments.js`：代理 Twikoo 评论管理。
@@ -137,6 +158,7 @@ UI 调整只改样式和交互时，不要顺带修改现有展示文案。
 | 改动 | 验证 |
 | --- | --- |
 | 文章阅读页、博客脚本或样式 | `npm run test:post` 与 `npm run test:news` |
+| 更新日志数据 | `npm run build`，核对 `dist/changelog/index.html` |
 | 后台页面 | `npm run test:post` 与 `npm run test:news` |
 | `api/` | `npm run test:news` |
 | 评论注入脚本 | `npm run test:post` |

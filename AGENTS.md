@@ -5,8 +5,8 @@
 ## 项目结构
 
 - 这是一个 Hexo + Fluid + Vercel 静态博客项目。
-- 文章 Markdown 位于 `source/_posts/`。
-- Vercel API 路由位于 `api/`，用于在线后台发布、设置与评论管理，以及已登录用户的日报个人状态只读查询。日报生成和定时检查保持停用。
+- 文章 Markdown 位于 `source/_posts/`。更新日志由 `scripts/changelog.js` 读取 `source/_data/changelog.json` 生成，维护方式见[博客维护手册](docs/blog-maintenance.md#更新日志)。
+- Vercel API 路由位于 `api/`，用于在线后台文章发布、更新日志、设置与评论管理，以及已登录用户的日报个人状态只读查询。日报生成和定时检查保持停用。
 - 评论管理仅在博客后台提供。评论服务独立部署，主域名、凭据和联调边界见 [博客维护手册](docs/blog-maintenance.md#评论防护部署)。
 - 在线后台页面位于 `source/admin/index.html`。
 - 每日日报静态页位于 `source/news/`，数据由 `news-pipeline/` 生成。
@@ -32,7 +32,7 @@
 - `source/about/`、`source/friends/`、`source/guestbook/` 存放独立页面的 Markdown 源文件。
 - `api/` 存放业务 API 接口。每个文件只负责一件事，使用 camelCase 命名，例如 `adminArticles.js`、`newsState.js`。
 - `tools/` 存放迁移和维护工具脚本。
-- `tests/` 存放文章页与后台的 Node 回归（`npm run test:post`）；日报相关测试归 `news-pipeline/tests/`，不要放这里。
+- `tests/` 存放博客页面与后台的 Node 回归（前端由 `test:post` 执行，更新日志 API 由 `test:news` 执行）；日报相关测试归 `news-pipeline/tests/`，不要放这里。
 - `docs/` 存放维护规范与项目文档；`docs/archive/` 只存仍有兼容、迁移或排障价值的历史记录。
 - `news-pipeline/` 存放每日日报生成管线。改信源优先改 `sources.yaml`，改评分和阈值优先改 `config.yaml`。
 

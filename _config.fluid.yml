@@ -7,6 +7,7 @@ navbar:
     - { key: "home", name: "首页", link: "/", icon: "iconfont icon-home-fill" }
     - { key: "archive", name: "归档", link: "/archives/", icon: "iconfont icon-archive-fill" }
     - { key: "category", name: "分类", link: "/categories/", icon: "iconfont icon-category-fill" }
+    - { key: "changelog", name: "更新日志", link: "/changelog/" }
     - { key: "about", name: "关于", link: "/about/", icon: "iconfont icon-user-fill" }
     - { key: "links", name: "友链", link: "/friends/", icon: "iconfont icon-link-fill" }
     - { key: "guestbook", name: "留言", link: "/guestbook/", icon: "iconfont icon-comment" }

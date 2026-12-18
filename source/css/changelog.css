@@ -1,0 +1,68 @@
+.cl-timeline {
+  max-width: 48rem;
+  margin: 0 auto;
+  color: var(--aoi-text, #342418);
+  line-height: 1.75;
+}
+.cl-timeline nav { display:flex; flex-wrap:wrap; gap:.6rem; margin-bottom:1.6rem }
+.cl-timeline nav a {
+  border: 1px solid var(--aoi-line-strong, #dacabb);
+  border-radius: 2rem;
+  color: var(--aoi-accent-strong, #774421);
+  padding: .18rem .95rem;
+  font-variant-numeric: tabular-nums;
+}
+.cl-timeline nav a:hover { background: var(--aoi-bg-soft, #f5ebdc) }
+.cl-timeline section { scroll-margin-top: 5.5rem }
+.cl-timeline h2 {
+  display:flex;
+  align-items:center;
+  gap:1rem;
+  font-size:1.65rem;
+  font-weight:700;
+  margin:1.3rem 0;
+}
+.cl-timeline h2::after { content:""; flex:1; border-top:1px solid var(--aoi-line, #e6dacb) }
+.cl-day {
+  position:relative;
+  display:grid;
+  grid-template-columns: 7.4rem minmax(0,1fr);
+  margin-left:.4rem;
+  padding:0 0 2rem 1.6rem;
+  border-left:1px solid var(--aoi-line-strong, #dacabb);
+}
+.cl-day:last-child { border-color:transparent; padding-bottom:.6rem }
+.cl-day::before {
+  content:"";
+  position:absolute;
+  left:calc(-.32rem - .5px);
+  top:.56rem;
+  width:.64rem;
+  height:.64rem;
+  border-radius:50%;
+  background:var(--aoi-accent, #9b6237);
+  box-shadow:0 0 0 4px var(--aoi-bg-soft, #f5ebdc);
+}
+.cl-day time { font-weight:600; color:var(--aoi-muted, #735d49) }
+.cl-day ul { margin:0; padding:0; list-style:none }
+.cl-day li { display:flex; align-items:flex-start; gap:.7rem; overflow-wrap:anywhere; white-space:pre-wrap }
+.cl-day li + li { margin-top:.65rem }
+.cl-tag {
+  flex:none;
+  font-size:.8rem;
+  line-height:1.45rem;
+  padding:0 .55rem;
+  margin-top:.15rem;
+  border-radius:.35rem;
+  font-weight:600;
+}
+.cl-new { background:#dfefe1; color:#265d40 }
+.cl-better { background:#e0ecf7; color:#305b81 }
+.cl-fix { background:#f8e6d2; color:#88421e }
+[data-user-color-scheme="dark"] .cl-new { background:#273e32; color:#abe0ba }
+[data-user-color-scheme="dark"] .cl-better { background:#263b51; color:#b5d9ff }
+[data-user-color-scheme="dark"] .cl-fix { background:#503526; color:#ffc89c }
+@media (max-width: 640px) {
+  .cl-day { grid-template-columns:minmax(0,1fr); gap:.6rem; padding-left:1rem }
+  .cl-day li { gap:.5rem }
+}

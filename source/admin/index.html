@@ -4,7 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>博客后台 - Aoitsuki</title>
+  <link rel="stylesheet" href="/css/changelog.css">
   <style>
+    #logControls { border:0; padding:0; margin:0; min-width:0 }
+    #logControls select { border:1px solid var(--line); border-radius:6px; padding:.5rem; max-width:100% }
+    #logDate { width:auto }
+    .log-actions { display:flex; align-items:center; gap:.55rem; flex-wrap:wrap; margin:.8rem 0 }
+    .log-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:.5rem; margin-bottom:.6rem; align-items:center }
+    .log-row button { padding:.35rem .6rem }
+    #logPreview:not(:empty) { background:#fff8ec; padding:1rem; border-radius:8px; margin-top:1rem }
+    @media(max-width:700px) {
+      .log-row { grid-template-columns:auto 1fr }
+      .log-row input { grid-row:2; grid-column:1/-1 }
+      .log-row div { justify-self:end }
+    }
     :root {
       --bg: #f5f7fb;
       --surface: #ffffff;
@@ -558,6 +571,7 @@
 
     <div class="toolbar">
       <button id="postsViewBtn" class="secondary view-button active" type="button">文章管理</button>
+      <button id="changelogViewBtn" class="secondary view-button" type="button">更新日志</button>
       <button id="settingsViewBtn" class="secondary view-button" type="button">站点设置</button>
       <button id="commentsViewBtn" class="secondary view-button" type="button">评论管理</button>
       <button id="newPostBtn" type="button">新文章</button>
@@ -633,6 +647,29 @@
           </div>
         </form>
       </section>
+    </section>
+
+    <section id="changelogView" class="panel settings-panel hidden">
+      <h2>更新日志</h2>
+      <fieldset id="logControls" disabled>
+        <div class="log-actions">
+          <label for="logHistory">历史与草稿</label>
+          <select id="logHistory"></select>
+          <label for="logDate">编辑日期</label>
+          <input id="logDate" type="date">
+          <button id="logToday" class="secondary">今天</button>
+        </div>
+        <div id="logRows"></div>
+        <div class="log-actions">
+          <button id="logAdd" class="secondary">添加条目</button>
+          <button id="logReview" class="secondary">预览</button>
+          <button id="logPublish" disabled>发布</button>
+          <button id="logDiscard" class="secondary">放弃草稿</button>
+          <button id="logDelete" class="danger">删除整日</button>
+        </div>
+      </fieldset>
+      <div id="logMessage" role="status"></div>
+      <div id="logPreview"></div>
     </section>
 
     <section id="settingsView" class="panel settings-panel hidden">
@@ -764,6 +801,8 @@
   <script src="/admin/js-yaml.min.js"></script>
   <script src="/admin/editor-tools.js"></script>
   <script src="/admin/comment-tools.js"></script>
+  <script src="/admin/changelog-view.js"></script>
+  <script src="/admin/changelog.js"></script>
   <script>
     try { localStorage.removeItem('aoiblog_admin_token'); } catch (_) {}
     // 登录后只保留 HttpOnly 的 admin 会话 cookie（JS 读不到、8 小时过期），
@@ -842,7 +881,7 @@
       if (!response.ok || data.success === false) {
         const error = new Error(data.error || `请求失败: ${response.status}`);
         error.status = response.status;
-        if (response.status === 401) {
+        if (response.status === 401 && !options.signal?.aborted) {
           persistDraftNow();
           showLogin();
           setStatus('会话已过期，请重新登录；当前文章草稿已保留。', $('loginStatus'));
@@ -858,6 +897,7 @@
     }
 
     function showLogin() {
+      logEditor.lock();
       resetProtection();
       $('adminView').classList.add('hidden');
       $('loginView').classList.remove('hidden');
@@ -934,6 +974,8 @@
 
     function showPostsView() {
       if (!confirmSettingsDiscard()) return;
+      $('changelogView').classList.add('hidden');
+      $('changelogViewBtn').classList.remove('active');
       $('postsView').classList.remove('hidden');
       $('settingsView').classList.add('hidden');
       $('commentsView').classList.add('hidden');
@@ -946,6 +988,8 @@
     async function showSettingsView() {
       if (!confirmArticleDiscard()) return;
       closeEditor();
+      $('changelogView').classList.add('hidden');
+      $('changelogViewBtn').classList.remove('active');
       $('postsView').classList.add('hidden');
       $('settingsView').classList.remove('hidden');
       $('commentsView').classList.add('hidden');
@@ -1286,6 +1330,8 @@
     async function showCommentsView() {
       if (!confirmArticleDiscard() || !confirmSettingsDiscard()) return;
       closeEditor();
+      $('changelogView').classList.add('hidden');
+      $('changelogViewBtn').classList.remove('active');
       $('postsView').classList.add('hidden');
       $('settingsView').classList.add('hidden');
       $('commentsView').classList.remove('hidden');
@@ -1826,6 +1872,7 @@
           throw new Error('登录接口响应异常，请检查站点地址后重试');
         }
         showAdmin();
+        if (!$('changelogView').classList.contains('hidden')) logEditor.load();
         setStatus('', $('loginStatus'));
       } catch (error) {
         showLogin();
@@ -1853,7 +1900,19 @@
       showLogin();
     });
 
+    const logEditor = createChangelogEditor(api);
+    $('changelogViewBtn').addEventListener('click', () => {
+      if (!confirmArticleDiscard() || !confirmSettingsDiscard()) return;
+      closeEditor();
+      for (const view of ['posts', 'settings', 'comments', 'changelog']) {
+        $(view + 'View').classList.toggle('hidden', view !== 'changelog');
+        $(view + 'ViewBtn').classList.toggle('active', view === 'changelog');
+      }
+      $('newPostBtn').classList.add('hidden');
+      logEditor.load();
+    });
     $('refreshBtn').addEventListener('click', () => {
+      if (!$('changelogView').classList.contains('hidden')) return logEditor.load();
       if (!$('commentsView').classList.contains('hidden')) {
         loadComments().catch((error) => { $('commentsStatus').textContent = error.message; });
         return;
