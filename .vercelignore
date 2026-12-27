@@ -1,6 +1,2 @@
-source/news/data/feedback.json
-source/news/data/read_later.json
-source/news/data/favorites.json
-source/news/data/misses.json
-source/news/data/vocab-book.json
-source/news/data/interest_profile.md
+source/news/
+news-pipeline/

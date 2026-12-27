@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { createRequire } from "node:module";
 
@@ -15,7 +15,7 @@ const adminArticles = require("../../api/adminArticles.js");
 const adminSession = require("../../api/adminSession.js");
 const adminSettings = require("../../api/adminSettings.js");
 const adminUpload = require("../../api/adminUpload.js");
-const newsState = require("../../api/newsState.js");
+const newsState = require("../archive/newsState.js");
 
 function jsonResponse(data, status = 200) {
   return {
@@ -610,8 +610,7 @@ test("admin frontend authenticates by cookie, never by an in-page bearer token",
   assert.doesNotMatch(source, /Authorization/);
   assert.doesNotMatch(source, /state\.token/);
   assert.match(source, /credentials:\s*['"]same-origin['"]/);
-  // 代码块回填必须用函数形式，否则代码里的 $& / $` / $' 会被当成替换模式展开。
-  assert.match(source, /html\.replace\(`\$\{marker\}\$\{index\}@@`, \(\) => block\)/);
+  assert.match(source, /redirect:\s*['"]error['"]/);
 });
 
 test("admin upload rejects bytes that do not match the claimed image type", async () => {
@@ -1023,12 +1022,10 @@ test("deployment headers prevent MIME sniffing and admin clickjacking", async ()
     .digest("base64");
   assert.ok(adminPolicy.includes(`script-src 'self' 'sha256-${cspHash(inlineScript)}'`));
   assert.ok(adminPolicy.includes(`style-src 'self' 'sha256-${cspHash(inlineStyle)}'`));
-  const newsPolicy = headersFor("/news/(.*)")["content-security-policy"];
-  assert.match(newsPolicy, /(?:^|; )script-src 'self'(?:;|$)/);
-  assert.match(newsPolicy, /(?:^|; )object-src 'none'(?:;|$)/);
-  assert.match(newsPolicy, /(?:^|; )base-uri 'none'(?:;|$)/);
-  assert.match(newsPolicy, /(?:^|; )frame-ancestors 'none'(?:;|$)/);
-  assert.equal(headersFor("/news")["content-security-policy"], newsPolicy);
+  const publicSource = config.headers.find(rule => new RegExp(`^${rule.source}$`).test("/news/")).source;
+  const publicPolicy = headersFor(publicSource)["content-security-policy"];
+  assert.match(publicPolicy, /(?:^|; )form-action 'self'(?:;|$)/);
+  assert.match(publicPolicy, /(?:^|; )object-src 'none'(?:;|$)/);
 });
 
 test("authenticated API responses are explicitly non-cacheable", () => {
@@ -1038,23 +1035,20 @@ test("authenticated API responses are explicitly non-cacheable", () => {
   assert.equal(res.headers["access-control-allow-origin"], undefined);
 });
 
-test("personal state files are excluded from static deployments", async () => {
-  const hexoConfig = await readFile(new URL("../../_config.yml", import.meta.url), "utf8");
-  const vercelIgnore = await readFile(new URL("../../.vercelignore", import.meta.url), "utf8");
-  const privateFiles = [
-    "feedback.json",
-    "read_later.json",
-    "favorites.json",
-    "misses.json",
-    "vocab-book.json",
-    "interest_profile.md",
-  ];
+test("the news archive stays out of the menu, Hexo output and Vercel routes", async () => {
+  const yaml = require("js-yaml");
+  const readRoot = path => readFile(new URL(`../../${path}`, import.meta.url), "utf8");
+  const site = yaml.load(await readRoot("_config.yml"));
+  const theme = yaml.load(await readRoot("_config.fluid.yml"));
+  const ignored = (await readRoot(".vercelignore")).split(/\r?\n/);
+  const routes = await readdir(new URL("../../api/", import.meta.url));
 
-  for (const file of privateFiles) {
-    const relativePath = `news/data/${file}`;
-    assert.match(hexoConfig, new RegExp(`- ["']${relativePath.replace(".", "\\.")}["']`));
-    assert.match(vercelIgnore, new RegExp(`^source/${relativePath.replace(".", "\\.")}$`, "m"));
-  }
+  assert.ok(site.exclude.includes("news/**"));
+  assert.ok(!site.skip_render.includes("news/**"));
+  assert.ok(!theme.navbar.menu.some(item => /^\/news(?:[/?#]|$)/i.test(item.link)));
+  assert.ok(ignored.includes("source/news/"));
+  assert.ok(ignored.includes("news-pipeline/"));
+  assert.ok(!routes.some(name => /^newsState(?:\.|$)/i.test(name)));
 });
 
 test("atomic multi-file update creates one commit and advances the branch once", async () => {
@@ -1789,5 +1783,169 @@ test("repository authorization failure does not invalidate a blog session", asyn
     });
     await assert.rejects(github.readTextFile("source/_posts/test.md"), e =>
       e.status === 502 && !e.message.includes("private upstream detail"));
+  });
+});
+
+test("admin session status only confirms a session accepted by the editor", async () => {
+  await withRepoEnv(async () => {
+    for (const [scope, expected] of [["personal", 401], ["admin", 200]]) {
+      const session = github.createAdminSession("admin-secret", Date.now(), scope);
+      const res = mockResponse();
+      await adminSession({ method: "GET", headers: { cookie: `aoiblog_admin_session=${session}` } }, res);
+      assert.equal(res.statusCode, expected);
+    }
+  });
+});
+
+test("settings detect stale editor versions across both files and return the saved version", async t => {
+  await withRepoEnv(async () => {
+    const headers = { cookie: `aoiblog_admin_session=${github.createAdminSession("admin-secret")}` };
+    const cli = { authorization: "Bearer admin-secret" };
+    const settings = { title: "Next" };
+    const call = async (method, body, auth = headers) => {
+      const res = mockResponse();
+      await adminSettings({ method, headers: auth, body }, res);
+      return res;
+    };
+    let site = 'title: "Old"\n';
+    let fluid = 'footer:\n  content: "Old"\n';
+    let updates = 0;
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/contents/_config.yml")) return githubFileResponse(site, "site");
+      if (path.endsWith("/contents/_config.fluid.yml")) return githubFileResponse(fluid, "fluid");
+      if (path.endsWith("/git/ref/heads/main")) return jsonResponse({ object: { sha: "head" } });
+      if (path.endsWith("/git/commits/head")) return jsonResponse({ tree: { sha: "base" } });
+      if (path.endsWith("/git/trees/base")) return jsonResponse({ tree: [
+        { path: "_config.yml", type: "blob", sha: "site" },
+        { path: "_config.fluid.yml", type: "blob", sha: "fluid" },
+      ] });
+      if (path.endsWith("/git/blobs")) return jsonResponse({ sha: "new-blob" });
+      if (path.endsWith("/git/trees")) return jsonResponse({ sha: "new-tree" });
+      if (path.endsWith("/git/commits")) return jsonResponse({ sha: "new-commit" });
+      if (path.endsWith("/git/refs/heads/main")) {
+        updates++;
+        site = 'title: "Next"\n';
+        return jsonResponse({ object: { sha: "new-commit" } });
+      }
+      throw new Error("unexpected GitHub request");
+    });
+
+    const original = (await call("GET")).body.data.version;
+    assert.equal(typeof original, "string");
+    assert.ok(original);
+    assert.equal((await call("POST", { settings })).statusCode, 409);
+    fluid = 'footer:\n  content: "Updated"\n';
+    assert.equal((await call("POST", { settings, version: original })).statusCode, 409);
+    assert.equal((await call("POST", { settings, version: original }, cli)).statusCode, 409);
+    assert.equal(updates, 0);
+
+    const { version } = (await call("GET")).body.data;
+    const saved = await call("POST", { settings, version });
+    assert.equal(saved.statusCode, 200);
+    assert.notEqual(saved.body.data.version, version);
+    assert.equal(saved.body.data.version, (await call("GET")).body.data.version);
+    assert.equal((await call("POST", { settings, version })).statusCode, 409);
+    assert.equal((await call("POST", { settings }, cli)).statusCode, 200);
+    assert.equal(updates, 1);
+  });
+});
+
+test("GitHub content writes require an explicit revision before reporting success", async t => {
+  await withRepoEnv(async () => {
+    let result = {};
+    t.mock.method(globalThis, "fetch", async () => jsonResponse(result));
+    await assert.rejects(github.putTextFile("post.md", "body", "save"), { status: 502 });
+    result = { content: { sha: "  " } };
+    await assert.rejects(github.putBase64File("image.png", "AA==", "upload"), { status: 502 });
+    result = { content: null };
+    await assert.rejects(github.deleteFile("post.md", "delete", "old"), { status: 502 });
+    result = { content: null, commit: { sha: "next" } };
+    await github.deleteFile("post.md", "delete", "old");
+  });
+});
+
+test("article saves reject omitted or non-text bodies without modifying existing content", async t => {
+  await withRepoEnv(async () => {
+    const fetch = t.mock.method(globalThis, "fetch", async () => jsonResponse({}));
+    for (const content of [undefined, null, [], 1]) {
+      const res = mockResponse();
+      await adminArticles({
+        method: "POST", headers: { authorization: "Bearer admin-secret" },
+        body: { article: { filePath: "source/_posts/post.md", sha: "current", title: "Edited", content } },
+      }, res);
+      assert.equal(res.statusCode, 400);
+    }
+    assert.equal(fetch.mock.callCount(), 0);
+  });
+});
+
+test("cover URLs must be unambiguous and contain no embedded credentials", () => {
+  for (const value of ["https://:443/", "https:///missing-host", "https://user@images.example/cover.png",
+    "/\\images.example/cover.png", "/images/folder\tname.jpg"]) {
+    assert.throws(() => github.validateCoverUrl(value), { status: 400 });
+  }
+  assert.equal(github.validateCoverUrl("/images/a b.png"), "/images/a b.png");
+});
+
+test("an explicit empty authorization header never falls back to the admin cookie", async () => {
+  await withRepoEnv(() => {
+    const cookie = `aoiblog_admin_session=${github.createAdminSession("admin-secret")}`;
+    assert.throws(() => github.requireAdminWrite({ headers: { cookie, authorization: "" } }), { status: 401 });
+  });
+});
+
+test("unexpected errors cannot expose internal messages, status or retry headers", () => {
+  const res = mockResponse();
+  github.sendError(res, Object.assign(new Error("internal detail"), { status: 503, retryAfter: 5 }));
+  assert.equal(res.statusCode, 500);
+  assert.equal(res.headers["retry-after"], undefined);
+  assert.deepEqual(res.body, { success: false, error: "Request failed" });
+});
+
+test("image signatures must match exactly and MIME type case is insignificant", async t => {
+  await withRepoEnv(async () => {
+    const calls = t.mock.method(globalThis, "fetch", async (_, options) =>
+      jsonResponse(options.method === "GET" ? [] : { content: { sha: "saved" } }));
+    for (const [type, signature] of [["GIF", "GIF89a"], ["WEBP", "RIFF0000WEBP"]]) {
+      const upload = async bytes => {
+        const res = mockResponse();
+        await adminUpload({ method: "POST", headers: { authorization: "Bearer admin-secret" },
+          body: { dataUrl: `data:image/${type};base64,${bytes.toString("base64")}` } }, res);
+        return res.statusCode;
+      };
+      const bytes = Buffer.from(signature);
+      assert.equal(await upload(bytes), 200);
+      bytes[0] += 128;
+      assert.equal(await upload(bytes), 400);
+    }
+    assert.equal(calls.mock.callCount(), 4);
+  });
+});
+
+test("settings refuse non-text values and control characters", () => {
+  for (const title of [null, [], {}, "\u0001", "\t"]) {
+    assert.throws(() => adminSettings._test.validateSettings({ title }), { status: 400 });
+  }
+});
+
+test("atomic settings changes require confirmed revisions at each Git write", async t => {
+  await withRepoEnv(async () => {
+    let responses;
+    t.mock.method(globalThis, "fetch", async () => jsonResponse(responses.shift()));
+    const complete = [
+      { object: { sha: "head" } }, { tree: { sha: "tree" } },
+      { tree: [{ path: "_config.yml", type: "blob", sha: "old" }] },
+      { sha: "blob" }, { sha: "new-tree" }, { sha: "new-commit" }, { object: { sha: "new-commit" } },
+    ];
+    for (const [index, invalid] of [
+      [0, {}], [1, {}], [2, { ...complete[2], truncated: true }], [3, { sha: null }],
+      [4, {}], [5, {}], [6, { object: { sha: "other" } }],
+    ]) {
+      responses = complete.with(index, invalid);
+      await assert.rejects(github.putTextFilesAtomic([{ path: "_config.yml", content: "title: Next" }],
+        "update settings", { expectedFiles: [{ path: "_config.yml", sha: "old" }] }), { status: 502 });
+      assert.equal(responses.length, complete.length - index - 1);
+    }
   });
 });

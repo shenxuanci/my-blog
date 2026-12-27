@@ -54,6 +54,8 @@
   },
   "overrides": {
     "brace-expansion": "5.1.4",
+    "domutils": "4.1.2",
+    "parse5": "8.1.1",
     "jake": "12.10.1",
     "stylus": {
       ".": "0.64.0",

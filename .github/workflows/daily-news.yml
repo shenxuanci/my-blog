@@ -1,16 +1,11 @@
-# 每日新闻日报：定时生成数据并推送上线
+# 日报仅保留手动恢复入口，默认验收，不发布。恢复前先按日报维护手册检查依赖并运行离线回归。
 #
-# - cron 为 UTC 时间，23:00 UTC = 北京 07:00（GitHub 高峰期可能延迟 15-60 分钟）
 # - 需要仓库 Secret: STEPFUN_API_KEY、DEEPSEEK_API_KEY
 #   自建 RSSHub 源需再加两个 Secret: RSSHUB_BASE（实例地址）、RSSHUB_KEY（ACCESS_KEY）
-# - 手动补跑：Actions 页面选本 workflow -> Run workflow
-# - 本 workflow 是 CLAUDE.md「严禁自动 push」规则的唯一例外，
-#   仅允许提交 source/news/data/ 路径，脚本内置数据校验，校验失败则不提交。
+# - 仅在 main 上明确选择 publish 时提交 source/news/data/ 路径。
 name: Daily News Briefing
 
 on:
-  schedule:
-    - cron: "0 23 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -49,7 +44,7 @@ jobs:
       contents: read
     env:
       TZ: Asia/Shanghai
-      RUN_MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}
+      RUN_MODE: ${{ inputs.mode }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -108,7 +103,7 @@ jobs:
 
   publish:
     needs: [generate]
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.mode == 'publish') }}
+    if: ${{ github.ref == 'refs/heads/main' && inputs.mode == 'publish' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -125,7 +120,6 @@ jobs:
           name: generated-news-data
           path: ${{ runner.temp }}/generated-news-data
 
-      # CLAUDE.md 把这一步列为「严禁自动 push」的唯一例外，例外的边界在代码里画死：
       # 只在 main 上跑、只提交 source/news/data、只推 main。
       - name: Commit and push
         id: publish
@@ -200,7 +194,7 @@ jobs:
           echo "Expecting $PUBLISHED_DATE in $SITE_MANIFEST"
           MAX_RESPONSE_BYTES=65536
 
-          # www 是生产主域；这里刻意不跟随重定向，域名合同漂移必须显式失败。
+          # 旧探测地址不跟随重定向。恢复日报前先核对清单地址与生产主域。
           live() {
             local manifest_body
             if ! manifest_body="$(curl -fsS --max-time 20 --max-filesize "$MAX_RESPONSE_BYTES" "$SITE_MANIFEST" 2>/dev/null)"; then
@@ -366,8 +360,7 @@ jobs:
         id: decide
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          RUN_MODE: ${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}
+          RUN_MODE: ${{ inputs.mode }}
           SHADOW_MODE: ${{ inputs.shadow_mode }}
           GATE_OUTCOME: ${{ steps.gate.outcome }}
           GATE_ACCEPTED: ${{ steps.gate.outputs.accepted }}
@@ -380,7 +373,7 @@ jobs:
             run_shadow=true
           elif [[ "$shadow_mode" == "skip" ]]; then
             run_shadow=false
-          elif [[ "$EVENT_NAME" == "workflow_dispatch" && "$RUN_MODE" == "validate" ]]; then
+          elif [[ "$RUN_MODE" == "validate" ]]; then
             run_shadow=false
           elif [[ "$GATE_OUTCOME" != "success" ]]; then
             echo "::warning::Shadow gate status lookup failed; running bounded shadow."
@@ -400,7 +393,7 @@ jobs:
     if: ${{ always() && needs.generate.result == 'success' && needs.shadow-policy.outputs.run_shadow == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    continue-on-error: ${{ github.event_name == 'schedule' || inputs.mode == 'publish' }}
+    continue-on-error: ${{ inputs.mode == 'publish' }}
     permissions:
       contents: read
     env:
@@ -429,7 +422,7 @@ jobs:
 
       - name: Run objectivity shadow
         id: shadow_run
-        continue-on-error: ${{ github.event_name == 'schedule' || inputs.mode == 'publish' }}
+        continue-on-error: ${{ inputs.mode == 'publish' }}
         env:
           STEPFUN_API_KEY: ${{ secrets.STEPFUN_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
@@ -476,7 +469,7 @@ jobs:
 
   rollout-review:
     needs: [generate, publish, shadow-policy, shadow]
-    if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.mode == 'publish') }}
+    if: ${{ always() && github.ref == 'refs/heads/main' && inputs.mode == 'publish' }}
     continue-on-error: true
     concurrency:
       group: daily-news-rollout-ledger

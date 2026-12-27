@@ -1,11 +1,11 @@
 # Aoitsuki Blog
 
-Aoitsuki 的个人博客与日报归档。Hexo 和 Fluid 生成静态页面，Vercel 分别托管博客后台 API 和独立的 Twikoo 服务。
+Aoitsuki 的个人博客。Hexo 和 Fluid 生成静态页面，Vercel 分别托管博客后台 API 和独立的 Twikoo 服务。
 
 - 生产主域：<https://aoiblog.top>
 - [更新日志](https://aoiblog.top/changelog/) 只记录访客能直接感知的功能新增、体验优化和问题修复，详见[收录标准与发布流程](docs/blog-maintenance.md#更新日志)。
 - [在线后台](https://aoiblog.top/admin/) 的「评论管理 → 评论防护」可查看配置状态和编辑待审词。
-- 日报历史阅读：`/news/`。生成和定时检查保持停用，个人记录只读。
+- 日报已停止对外提供页面、静态数据和个人状态查询。源码与历史数据保留在公开仓库，生成和定时检查保持停用。
 - Node.js：`24.x`
 - 日报管线：Python `3.12`
 
@@ -37,9 +37,9 @@ npm run dev
 | `source/images/` | 图片与文章封面 |
 | `source/js/`、`source/css/` | 博客自定义前端资源 |
 | `source/admin/` | 在线后台页面 |
-| `api/` | Vercel API：后台、评论管理与日报个人状态只读查询 |
-| `source/news/` | 日报静态页面、前端资源与线上数据 |
-| `news-pipeline/` | 日报抓取、筛选、生成、审计和测试 |
+| `api/` | Vercel API，负责后台、发布和评论管理 |
+| `source/news/` | 日报页面、前端资源和历史数据，仅供归档 |
+| `news-pipeline/` | 停用的日报管线、归档接口及离线测试 |
 | `scripts/` | Hexo 构建期扩展 |
 | `tools/` | 迁移与维护工具 |
 | `docs/` | 维护手册、ADR、历史记录与视觉基准 |
@@ -51,32 +51,13 @@ npm run dev
 - 发布或编辑文章：优先使用 `/admin/`；手工维护时修改 `source/_posts/`。
 - 修改站点展示文字：优先使用后台“站点设置”；底层站点配置在 `_config.yml`，主题配置在 `_config.fluid.yml`。
 - 上传图片：使用后台，或把文件放入 `source/images/` 并以 `/images/<filename>` 引用。
-- 修改新闻源：编辑 `news-pipeline/sources.yaml`。
-- 修改日报评分、阈值、内容生成或成本护栏：编辑 `news-pipeline/config.yaml`。
-- 修改日报前端：编辑 `source/news/index.html`、`source/news/news.css` 或 `source/news/js/`。
-- 维护兴趣画像：只编辑 `source/news/data/interest_profile.md` 中以 `- ` 开头的要点。
-- 保留日报历史数据与个人状态，不新增写回。重新启用前先复查依赖并运行离线回归。
-
-博客发布、后台、API、评论与永久链接兼容详见 [博客维护手册](docs/blog-maintenance.md)。日报管线、数据、页面和字体维护详见 [日报维护手册](docs/news-maintenance.md)。
+- 日报归档期间不新增个人状态写回。配置、数据和恢复前检查见 [日报维护手册](docs/news-maintenance.md)。
 
 ## 部署配置
 
-Vercel 后台与 GitHub 写回需要：
-
-```text
-ADMIN_TOKEN
-TWIKOO_ADMIN_PASSWORD
-GITHUB_TOKEN
-GITHUB_OWNER
-GITHUB_REPO
-GITHUB_BRANCH
-```
-
-`GITHUB_OWNER` / `GITHUB_REPO` 可由 Vercel 的仓库环境推导，`GITHUB_BRANCH` 默认 `main`。所有凭证只进入部署环境变量，不得写入代码、文档或提交。
+按[后台环境变量](docs/blog-maintenance.md#环境变量)配置 Vercel，明确指定 GitHub 目标仓库和写入分支。所有凭证只进入部署环境变量，不得写入代码、文档或提交。
 
 博客项目不需要数据库连接串或 Turnstile 私钥。两个项目的配置分工和发布验收见[评论防护部署说明](docs/blog-maintenance.md#评论防护部署)。
-
-仅在恢复日报时需要以下配置。日报工作流使用仓库 Secrets `STEPFUN_API_KEY`、`DEEPSEEK_API_KEY`，自建 RSSHub 源还需要 `RSSHUB_BASE` 与 `RSSHUB_KEY`；质量台账 Issue 号使用仓库变量 `LEDGER_ISSUE`。部署探测的自愈能力需要 `VERCEL_DEPLOY_HOOK`。
 
 ## 验证
 

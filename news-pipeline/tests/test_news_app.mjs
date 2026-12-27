@@ -7,7 +7,7 @@ import { createNewsApp } from "../../source/news/js/app.js";
 import { renderDailyReport, renderWeeklyReport } from "../../source/news/js/reports.js";
 import { createStorage, STORAGE_KEYS } from "../../source/news/js/storage.js";
 const TimelineCore = createRequire(import.meta.url)("../../source/news/news-timeline.js");
-const NewsState = createRequire(import.meta.url)("../../api/newsState.js");
+const NewsState = createRequire(import.meta.url)("../archive/newsState.js");
 
 const day = {
   date: "2026-07-15", lead: "导语", themes: [], tracking: [{ event_id: "evt-1", title: "追踪事件", history: [] }],

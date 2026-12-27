@@ -12,9 +12,8 @@ const COVER_MAP_PATH = 'source/_data/category-covers.json';
 const FALLBACK_COVER = '/images/covers/defaults/fallback.webp';
 const ADMIN_SESSION_COOKIE = 'aoiblog_admin_session';
 const ADMIN_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
-// personal：只读写日报个人状态；admin：还可发文章、改设置、传图。
-// 目前只有 /admin/ 的登录会签发会话，因此签发的都是 admin；personal 留给
-// 将来可能出现的「只登日报」入口，也让权限判定在代码里是显式的。
+// Only admin sessions are issued. Keep personal distinct for archived readers
+// and for the regression checks that prevent access to admin operations.
 const ADMIN_SESSION_SCOPES = new Set(['personal', 'admin']);
 const DEFAULT_JSON_BODY_BYTES = 1024 * 1024;
 const MAX_EDITABLE_FILE_BYTES = 1024 * 1024;
@@ -32,20 +31,23 @@ function sendJson(res, status, body) {
   return res.status(status).json(body);
 }
 
+class HttpError extends Error {}
+
 function createHttpError(status, message) {
-  const error = new Error(message);
+  const error = new HttpError(message);
   error.status = status;
   return error;
 }
 
 // 统一的错误出口：把 429 附带的 Retry-After 真正写进响应头，
 // 否则限流对客户端只是一个没有退避提示的 429。
-function sendError(res, error, fallbackStatus = 500) {
-  if (error?.retryAfter) res.setHeader('Retry-After', String(error.retryAfter));
-  return sendJson(res, error?.status || fallbackStatus, {
-    success: false,
-    error: (error?.status || fallbackStatus < 500) && error?.message || 'Request failed'
-  });
+function sendError(res, error) {
+  // Only errors deliberately created for the client may expose their details.
+  if (!(error instanceof HttpError)) {
+    return sendJson(res, 500, { success: false, error: 'Request failed' });
+  }
+  if (error.retryAfter) res.setHeader('Retry-After', String(error.retryAfter));
+  return sendJson(res, error.status, { success: false, error: error.message });
 }
 
 function timingSafeEqual(a, b) {
@@ -170,7 +172,7 @@ function checkAdminOrigin(req) {
 // 后台页因此不再需要把明文主口令留在内存里。
 function requireAdminWrite(req, now = Date.now()) {
   checkAdminOrigin(req);
-  if (req.headers?.authorization) return requireAdmin(req);
+  if (Object.hasOwn(req.headers || {}, 'authorization')) return requireAdmin(req);
   return requireAdminScope(req, now);
 }
 
@@ -209,6 +211,13 @@ function githubFailure(status) {
     return createHttpError(502, 'GitHub 拒绝了仓库请求，请检查发布权限或配额');
   }
   return createHttpError(status, `GitHub request failed: ${status}`);
+}
+
+function requireRevision(sha) {
+  if (typeof sha !== 'string' || !sha.trim()) {
+    throw createHttpError(502, 'GitHub 未返回完整版本信息，请刷新核对后再操作');
+  }
+  return sha;
 }
 
 async function githubRequest(filePath, options = {}) {
@@ -250,6 +259,8 @@ async function githubRequest(filePath, options = {}) {
     throw createHttpError(502, 'GitHub returned a non-JSON response');
   }
 
+  if (method === 'PUT') requireRevision(data?.content?.sha);
+  if (method === 'DELETE') requireRevision(data?.commit?.sha);
   return data;
 }
 
@@ -294,11 +305,15 @@ async function putTextFilesAtomic(files, message, options = {}) {
   const refPath = `git/ref/heads/${encodePath(branch)}`;
   const updateRefPath = `git/refs/heads/${encodePath(branch)}`;
   const ref = await githubApiRequest(refPath);
-  const headSha = ref.object?.sha;
+  const headSha = requireRevision(ref?.object?.sha);
   const head = await githubApiRequest(`git/commits/${headSha}`);
+  const baseTree = requireRevision(head?.tree?.sha);
   if (options.expectedFiles?.length) {
-    const currentTree = await githubApiRequest(`git/trees/${head.tree?.sha}?recursive=1`);
-    const blobs = new Map((currentTree.tree || [])
+    const currentTree = await githubApiRequest(`git/trees/${baseTree}?recursive=1`);
+    if (currentTree?.truncated || !Array.isArray(currentTree?.tree)) {
+      throw createHttpError(502, 'GitHub did not provide a complete file tree');
+    }
+    const blobs = new Map(currentTree.tree
       .filter((entry) => entry.type === 'blob')
       .map((entry) => [entry.path, entry.sha]));
     const stale = options.expectedFiles.some((file) => blobs.get(file.path) !== file.sha);
@@ -309,20 +324,23 @@ async function putTextFilesAtomic(files, message, options = {}) {
       method: 'POST',
       body: { content: file.content, encoding: 'utf-8' }
     });
-    return { path: file.path, mode: '100644', type: 'blob', sha: blob.sha };
+    return { path: file.path, mode: '100644', type: 'blob', sha: requireRevision(blob?.sha) };
   }));
   const tree = await githubApiRequest('git/trees', {
     method: 'POST',
-    body: { base_tree: head.tree?.sha, tree: entries }
+    body: { base_tree: baseTree, tree: entries }
   });
   const commit = await githubApiRequest('git/commits', {
     method: 'POST',
-    body: { message: commitMessage(message), tree: tree.sha, parents: [headSha] }
+    body: { message: commitMessage(message), tree: requireRevision(tree?.sha), parents: [headSha] }
   });
-  await githubApiRequest(updateRefPath, {
+  const updated = await githubApiRequest(updateRefPath, {
     method: 'PATCH',
-    body: { sha: commit.sha, force: false }
+    body: { sha: requireRevision(commit?.sha), force: false }
   });
+  if (updated?.object?.sha !== commit.sha) {
+    throw createHttpError(502, 'GitHub 未确认分支更新，请刷新核对后再操作');
+  }
   return commit;
 }
 
@@ -632,14 +650,17 @@ function slugify(title, fallback = 'post') {
 function validateCoverUrl(value) {
   const text = String(value ?? '').trim();
   if (!text) return '';
-  if (/[\r\n<>"']/.test(text)) {
-    throw createHttpError(400, 'Cover URL must not contain line breaks or markup characters');
+  if (/[\u0000-\u001f\u007f\\<>"']/.test(text)) {
+    throw createHttpError(400, 'Cover URL must not contain control characters, backslashes or markup');
   }
   if (text.startsWith('//')) {
     throw createHttpError(400, 'Cover URL must be a site path or an http(s) URL');
   }
   if (text.startsWith('/')) return text;
-  if (/^https?:\/\/\S+$/i.test(text)) return text;
+  if (/^https?:\/\/(?!\/)\S+$/i.test(text)) {
+    const url = URL.parse(text);
+    if (url && !url.username && !url.password) return text;
+  }
   throw createHttpError(400, 'Cover URL must be a site path or an http(s) URL');
 }
 

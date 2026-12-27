@@ -22,13 +22,14 @@
 - Word 粘贴按纯文本导入并转换为 Markdown 段落；Markdown 导入只规范化顶层普通正文的单换行。
 - Markdown 导入只会剥掉能解析为 YAML、且至少包含一个已知文章元数据字段的开头 Front Matter；空块、无关字段、无效 YAML 与正文分隔线都原样保留。
 - 导入后正文开头的第一个 `# H1` 会填进空标题框；标题框已有内容时，该 H1 原样留在正文里，不会被删除。
-- API 的 `article.content` 始终表示正文；Front Matter 只在文件导入时识别一次。直接粘贴到正文框中的 `---` 块按正文保存，避免重复识别导致删段。保存和重新打开会保留代码缩进、行末空格。
-- 当前标签页只保存一份 `sessionStorage` 会话草稿；保存、明确放弃或切换文章后清除，关闭标签页后不长期保留私人内容。
+- 提交文章时 `article.title` 和 `article.content` 必须是字符串。省略正文返回 `400`，传入空字符串表示空正文。Front Matter 只在文件导入时识别一次。直接粘贴的 `---` 块按正文保存，保留代码缩进和行末空格。
+- 当前标签页只保存一份 `sessionStorage` 会话草稿。保存得到确认后清除已提交的草稿，等待期间继续输入的内容按新版本保留。切换文章后，上一份文章尚未完成的操作不能覆盖当前编辑器。
 - 编辑旧文章时，服务端以原 Front Matter 为底稿，只更新后台受控字段；未知字段、额外分类、`old_id` 与 `twikooPath` 保持不变。
 - Front Matter 的 YAML 锚点与引用在编辑受控字段时保持可解析；若更新后无法解析，服务端拒绝写入。单篇元数据无效时，列表仍显示该文章并禁用编辑，其他文章可照常管理。
 - 编辑和删除必须提交打开文章时的 GitHub blob SHA；远端已经变化时返回 `409`，刷新后重新处理，不能覆盖新版本。
-- GitHub 未返回完整、可解码的文件内容或目录清单时后台会报错，不会把异常响应当作空文件或空列表。超过 1 MiB 的文章仍显示在列表中，但禁用编辑；保存时按最终 Markdown 文件字节数检查相同上限，应在本地处理超大文章。
-- 站点设置同时修改 `_config.yml` 与 `_config.fluid.yml` 时使用一个 Git commit；任一源文件版本过期都会拒绝整次更新。
+- GitHub 返回的文件内容缺失、无法解码或目录清单不是数组时，后台会报错。超过 1 MiB 的文章仍显示在列表中，但禁用编辑。保存时按最终 Markdown 文件字节数检查相同上限，应在本地处理超大文章。
+- 站点设置同时修改 `_config.yml` 与 `_config.fluid.yml` 时使用一个 Git commit。`GET /api/adminSettings` 和成功保存返回的 `data.version` 对应两份完整配置。浏览器提交时在 JSON 顶层同时传入 `version` 与 `settings`。缺少版本或版本过期会返回 `409`，先复制修改，再重新读取并核对。旧版 Bearer 脚本可省略版本，建议同样传入以检测并发编辑。
+- 写入回执不完整或网络中断时，先刷新并核对 GitHub 的文件及版本，避免重复提交。
 
 ### 修改站点内容
 
@@ -36,7 +37,7 @@
 | --- | --- |
 | 站点标题、副标题、首页标语、页脚、关于页简介及首页、归档、分类、关于、友链、留言的导航名称 | `/admin/` 的“站点设置” |
 | 域名、语言、构建目录 | `_config.yml` |
-| 更新日志与日报的导航名称、导航链接、图标、头像、背景图、主题开关 | `_config.fluid.yml` |
+| 更新日志的导航名称、导航链接、图标、头像、背景图、主题开关 | `_config.fluid.yml` |
 | 关于、友链、留言板正文 | `source/about/`、`source/friends/`、`source/guestbook/` |
 | 分类默认封面 | `source/_data/category-covers.json` |
 
@@ -82,11 +83,11 @@
 | `ADMIN_TOKEN` | 后台登录口令和会话签名 |
 | `TWIKOO_ADMIN_PASSWORD` | 独立的 Twikoo 管理口令，仅供服务端代理使用 |
 | `GITHUB_TOKEN` | GitHub contents 写权限 |
-| `GITHUB_OWNER` | 目标仓库 owner；可由部署环境推导 |
-| `GITHUB_REPO` | 目标仓库名；可由部署环境推导 |
+| `GITHUB_OWNER` | 目标仓库所有者，缺省时读取 `GITHUB_REPOSITORY_OWNER` |
+| `GITHUB_REPO` | 目标仓库名，缺省时读取 `GITHUB_REPOSITORY` 中 `owner/repo` 的第二段 |
 | `GITHUB_BRANCH` | 写入分支，默认 `main` |
 
-凭证只能配置在 Vercel 环境变量中。`ADMIN_TOKEN` 登录成功后从页面内存清除，不写 `localStorage`；会话 Cookie 为 `HttpOnly + Secure + SameSite=Strict`，有效期 8 小时，作用域限定在 `/api`。
+凭证只能配置在 Vercel 环境变量中。登录时页面清空口令输入框，不把口令写入 `localStorage`。会话 Cookie 为 `HttpOnly + Secure + SameSite=Strict`，有效期 8 小时，作用域限定在 `/api`。
 
 ### 接口职责
 
@@ -96,13 +97,12 @@
 - `api/adminSettings.js`：读取和更新站点设置。
 - `api/adminUpload.js`：校验并上传图片。
 - `api/adminComments.js`：代理 Twikoo 评论管理。
-- `api/newsState.js`：只读查询日报反馈、收藏、稍后读和漏读，写回已关闭。
 
-`api/vocab.js` 已删除；单词本历史数据只为恢复能力保留，不存在可写端点。
+日报与单词本均不再提供线上接口。归档位置和验证方式见[日报维护手册](news-maintenance.md)。
 
-浏览器后台使用 `scope=admin` 的签名会话；脚本或 CLI 可以使用 `Authorization: Bearer <ADMIN_TOKEN>`。两条认证路径校验同一个口令并共享失败计数。日报个人状态写入已停用。
+浏览器后台只接受 `scope=admin` 的签名会话，探测成功后才显示后台。脚本或 CLI 可用 `Authorization: Bearer <ADMIN_TOKEN>` 调用业务接口。请求带有 `Authorization` 时不会回退到 Cookie。两条认证路径共享实例内的口令失败计数。退出失败时应检查提示并重试，确认退出后再离开共享设备。
 
-所有 JSON 接口先检查请求体大小和 JSON 结构，响应带 `Cache-Control: no-store`。后台和日报 CSP、URL 校验、HTML 转义以及 `Object.hasOwn` 白名单检查属于纵深防御，修改相关代码时必须保留并运行 API 回归。
+所有 JSON 接口先检查请求体大小和 JSON 结构，响应带 `Cache-Control: no-store`。后台 CSP、URL 校验、HTML 转义以及 `Object.hasOwn` 白名单检查属于纵深防御，修改相关代码时必须保留并运行 API 回归。
 
 ### 登录与部署检查
 
@@ -110,7 +110,9 @@
 
 博客和评论服务的生产凭据仅用于 Production。博客无需连接 MongoDB。环境范围调整后核查新部署，旧部署另行核查。GitHub Actions 默认只读，main 禁止强推和删除，保留后台直接发布。
 
-公开页由 `scripts/public-vendor.js` 按锁文件生成本地主题资源。升级依赖时核对 Fluid 路径、许可证和实际构建结果。Bootstrap 4 已停止支持，跨大版本迁移需单独验证。公开页强制限制对象、基址和嵌入来源，脚本元素允许同源、内联及 Turnstile，禁用内联事件属性。其余完整 CSP 仍作为 Report-Only 候选，未配置报告收集。发布前在隔离预览检查文章、留言板、搜索、复制和 Turnstile。后台和日报沿用各自的强制策略。
+公开页由 `scripts/public-vendor.js` 按锁文件生成本地主题资源。升级依赖时核对 Fluid 路径、许可证和实际构建结果。Bootstrap 4 已停止支持，跨大版本迁移需单独验证。公开页禁用对象和内联事件属性，基址和表单提交限同源，仅允许同源页面嵌入博客。脚本元素允许同源、内联及 Turnstile。包括 `frame-src` 在内的完整 CSP 仍为 Report-Only，未配置报告收集。发布前在隔离预览检查文章、留言板、搜索、复制和 Turnstile。后台使用独立的强制策略。
+
+在 Node.js 24 下，`package.json` 的 `overrides` 为 Hexo 的间接依赖指定修复版本，涉及 `domutils` 和 `parse5` 跨主版本升级。调整时运行 `npm ci`、`npm audit` 和完整回归，比较文章正文、搜索索引、订阅及站点地图。上游兼容版本通过验证后再移除对应覆盖。
 
 ## Twikoo 评论
 
@@ -119,10 +121,11 @@
 - `scripts/twikoo-path.js` 覆盖 Fluid 评论注入点，评论 path 取 `page.twikooPath || url_for(page.path)`；不要在主题配置中写字面量 `twikoo.path`。
 - 留言板使用 `comment: true` 和 `twikooPath: "/"`。Fluid 在构建期读取的是单数 `comment`。
 - 页面只保留 Fluid 注入的一个评论容器，不要恢复旧正文中的 legacy 评论块。
+- `tools/twikoo-client.js` 在构建时适配固定版本的访客客户端。评论配置或列表读取失败时，评论区的刷新按钮会重新加载配置和列表。升级时在隔离预览中分别模拟两种失败，确认恢复后可重试且输入内容仍在。
 
 后台评论管理只向浏览器返回脱敏字段，关键词搜索只覆盖昵称、正文、公开网站和评论 path。隐藏是可恢复状态；永久删除顶层评论前会检查回复，但检查与删除不是事务，有讨论内容时优先隐藏。
 
-评论代理固定连接上述 Twikoo 主机、拒绝重定向并限制总超时。Twikoo 管理令牌等同管理凭据，不得输出摘要或明文。隐藏或恢复返回异常时先刷新检查实际状态。Vercel 版返回 MongoDB UpdateResult，代理要求已确认且匹配、修改各一条，也兼容数字 1。
+评论代理固定连接上述 Twikoo 主机并拒绝重定向。单次请求含响应体限时 8 秒，分页读取共用 8 秒，写入和回读分别计时。Twikoo 管理令牌不得输出摘要或明文。隐藏或恢复要求 MongoDB UpdateResult 已确认且匹配、修改各一条，也兼容数字 1。删除仅在 `deleted === 1` 时确认成功。结果不明时先刷新核对。
 
 ### 评论防护部署
 
@@ -146,7 +149,7 @@
 
 - 文章阅读交互：`source/js/aoiblog-home.js`、`source/css/aoiblog-post.css` 与 `source/css/aoiblog-home.css`。
 - 首页文章卡片：`source/css/aoiblog-home.css`。
-- 站内搜索：Fluid `local_search` 配置与主题生成的搜索索引。
+- 站内搜索：Fluid 生成 `local-search.xml`，`scripts/public-vendor.js` 将 `source/js/local-search.js` 用作搜索脚本。关键词按字面匹配，索引内容只显示为文本，结果仅链接到站内路径。
 - TOC：Fluid 主题配置和文章标题层级；移动端交互由文章阅读回归覆盖。
 - 后台页面：`source/admin/index.html`。
 - 评论注入：`scripts/twikoo-path.js`。
@@ -163,7 +166,7 @@ UI 调整只改样式和交互时，不要顺带修改现有展示文案。
 | 更新日志数据 | `npm run build`，核对 `dist/changelog/index.html` |
 | 后台页面 | `npm run test:post` 与 `npm run test:news` |
 | `api/` | `npm run test:news` |
-| 评论注入脚本 | `npm run test:post` |
+| 评论注入脚本与 `tools/twikoo-client.js` | `npm run test:post` 与 `npm run test:news` |
 | 配置、依赖或完整交付 | `npm run build` |
 
 验证后确认文章页、`/admin/`、评论区和永久链接仍能加载；检查 `git status --short`，清理测试或预览产生的临时文件。

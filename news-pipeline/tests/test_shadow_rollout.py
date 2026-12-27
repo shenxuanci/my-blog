@@ -65,7 +65,7 @@ def test_objectivity_acceptance_workflow_is_manual_read_only_and_publishes_repor
     assert upload["with"]["path"] == "${{ runner.temp }}/objectivity-acceptance.json"
 
 
-def test_rollout_workflows_pin_runner_python_and_runtime_epoch():
+def test_rollout_workflows_are_manual_only_and_pin_runner_python_and_runtime_epoch():
     workflow_names = (
         "daily-news.yml",
         "objectivity-acceptance.yml",
@@ -77,6 +77,7 @@ def test_rollout_workflows_pin_runner_python_and_runtime_epoch():
             (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"),
             Loader=yaml.BaseLoader,
         )
+        assert set(workflow["on"]) == {"workflow_dispatch"}, name
         assert all(
             job["runs-on"] == "ubuntu-24.04"
             for job in workflow["jobs"].values()
@@ -1701,8 +1702,7 @@ def test_workflow_supports_non_publishing_validation_and_explicit_publish():
 
     generate = workflow["jobs"]["generate"]
     assert generate["timeout-minutes"] == "60"
-    assert generate["env"]["RUN_MODE"] == (
-        "${{ github.event_name == 'schedule' && 'publish' || inputs.mode }}")
+    assert generate["env"]["RUN_MODE"] == "${{ inputs.mode }}"
     assert "LLM_API_KEY" not in generate["env"]
     generate_run = next(step for step in generate["steps"]
                         if step.get("name") == "Generate daily briefing")
@@ -1716,11 +1716,9 @@ def test_workflow_supports_non_publishing_validation_and_explicit_publish():
     assert 'cp -a source/news/data/. "$VALIDATION_DATA_DIR/"' in prepare["run"]
     commit = next(step for step in workflow["jobs"]["publish"]["steps"]
                   if step.get("name") == "Commit and push")
-    # 自动 push 是 CLAUDE.md「严禁自动 push」的唯一例外，例外的边界要在代码里画死：
-    # 只在 main 上跑、只提交 source/news/data、只推 main。少任何一条，从别的分支
-    # 手动 dispatch 一次 publish 就会把数据推到那条分支上。
+    # Only explicit publication on main can push the daily data to main.
     assert workflow["jobs"]["publish"]["if"] == (
-        "${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.mode == 'publish') }}")
+        "${{ github.ref == 'refs/heads/main' && inputs.mode == 'publish' }}")
     assert "git add source/news/data" in commit["run"]
     assert "git push origin HEAD:main" in commit["run"]
 
@@ -1739,6 +1737,7 @@ def test_workflow_supports_non_publishing_validation_and_explicit_publish():
     assert "env" not in gate
     decision = next(step for step in policy["steps"]
                     if step.get("name") == "Decide shadow policy")
+    assert decision["env"]["RUN_MODE"] == "${{ inputs.mode }}"
     assert "inputs.shadow_mode" in decision["env"]["SHADOW_MODE"]
     assert "validate" in decision["run"]
     assert "force" in decision["run"]
@@ -1748,8 +1747,7 @@ def test_workflow_supports_non_publishing_validation_and_explicit_publish():
     assert shadow["timeout-minutes"] == "60"
     assert set(shadow["needs"]) == {"generate", "shadow-policy"}
     assert "needs.shadow-policy.outputs.run_shadow == 'true'" in shadow["if"]
-    assert shadow["continue-on-error"] == (
-        "${{ github.event_name == 'schedule' || inputs.mode == 'publish' }}")
+    assert shadow["continue-on-error"] == "${{ inputs.mode == 'publish' }}"
     download = next(step for step in shadow["steps"]
                     if step.get("name") == "Download generated data")
     assert download["with"]["name"] == "generated-news-data"
@@ -1758,12 +1756,11 @@ def test_workflow_supports_non_publishing_validation_and_explicit_publish():
     assert run["env"]["STEPFUN_API_KEY"] == "${{ secrets.STEPFUN_API_KEY }}"
     assert run["env"]["DEEPSEEK_API_KEY"] == "${{ secrets.DEEPSEEK_API_KEY }}"
     assert run["env"]["DATA_DIR"] == "${{ runner.temp }}/generated-news-data"
-    assert run["continue-on-error"] == (
-        "${{ github.event_name == 'schedule' || inputs.mode == 'publish' }}")
+    assert run["continue-on-error"] == "${{ inputs.mode == 'publish' }}"
 
     review = workflow["jobs"]["rollout-review"]
-    assert "inputs.mode == 'publish'" in review["if"]
-    assert "github.event_name == 'schedule'" in review["if"]
+    assert review["if"] == (
+        "${{ always() && github.ref == 'refs/heads/main' && inputs.mode == 'publish' }}")
 
 
 def test_weekly_repair_prompt_names_actual_scoped_evidence_keys():

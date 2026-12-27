@@ -21,15 +21,9 @@ category_dir: categories
 skip_render:
   - articles.html
   - admin/**
-  - news/**
 
 exclude:
-  - "news/data/feedback.json"
-  - "news/data/read_later.json"
-  - "news/data/favorites.json"
-  - "news/data/misses.json"
-  - "news/data/vocab-book.json"
-  - "news/data/interest_profile.md"
+  - "news/**"
 
 new_post_name: :year-:month-:day-:title.md
 default_layout: post

@@ -1,8 +1,8 @@
 # 日报信源待办
 
-> 这里只记录尚未完成、需要人工判断的信源工作。现行运行方式见 [日报维护手册](news-maintenance.md)，信源启停及终局理由以 `news-pipeline/sources.yaml` 为准，已完成过程留在 Git 与 ADR 中。
+> 以下待办在明确恢复日报后再继续。恢复前检查见 [日报维护手册](news-maintenance.md)，信源启停及终局理由以 `news-pipeline/sources.yaml` 为准。
 >
-> 最后更新：2026-08-23
+> 信源评估记录截至 2026-08-23。
 
 ## Marginal Revolution 启用后观察
 

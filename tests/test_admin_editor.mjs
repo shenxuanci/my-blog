@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { JSDOM } from "jsdom";
 
 const require = createRequire(import.meta.url);
 const frontMatterCases = JSON.parse(await readFile(
@@ -143,6 +144,8 @@ test("preview URLs reject script schemes even when control characters disguise t
     "data:text/html,alert(1)",
     "vbscript:msgbox(1)",
     "//evil.example/path",
+    "/\\example.com/image",
+    "https://user@example.com/image",
   ]) {
     assert.equal(editorTools.safeMarkdownUrl(value), "#", value);
   }
@@ -466,19 +469,28 @@ test("admin default cover ignores inherited object keys", async () => {
   assert.equal(context.defaultCover("Essay"), "/essay.webp");
 });
 
-test("admin preview does not confuse prose with its code-block placeholder", async () => {
+test("admin preview keeps generated URLs, image labels and code separate from markup", async () => {
   const html = await readFile(new URL("../source/admin/index.html", import.meta.url), "utf8");
-  const match = html.match(/^    function renderMarkdown\(markdown\) \{[\s\S]*?^    \}/m);
+  const match = html.match(/^    function escapeHtml\(value\) \{[\s\S]*?^    function renderMarkdown\(markdown\) \{[\s\S]*?^    \}/m);
   assert.ok(match);
-  const context = vm.createContext({
-    escapeHtml: (value) => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;"),
-    safeMarkdownUrl: (value) => value,
-  });
+  const context = vm.createContext({ editorTools });
   vm.runInContext(match[0], context);
-  const preview = context.renderMarkdown("@@CODE_BLOCK_0@@\n\n```js\nconst value = 1;\n```");
-  assert.match(preview, /<p>@@CODE_BLOCK_0@@<\/p>/);
-  assert.match(preview, /<pre><code>js\nconst value = 1;<\/code><\/pre>/);
-  assert.ok(preview.indexOf("@@CODE_BLOCK_0@@") < preview.indexOf("<pre>"));
+  const url = "https://example.org/test?x=**keep**&y=2";
+  const code = "js\nconst literal = \"$& $` $' $1 $$\";";
+  const preview = context.renderMarkdown([
+    "@@PREVIEW_0@@",
+    "```" + code + "\n```",
+    `[A & B](${url})`,
+    '![A "quoted" **caption**](/images/a.jpg)',
+    "**Text**"
+  ].join("\n\n"));
+  const fragment = JSDOM.fragment(preview);
+  assert.equal(fragment.querySelector("p").textContent, "@@PREVIEW_0@@");
+  assert.equal(fragment.querySelector("pre code").textContent, code);
+  assert.equal(fragment.querySelector("a").getAttribute("href"), url);
+  assert.equal(fragment.querySelector("a").textContent, "A & B");
+  assert.equal(fragment.querySelector("img").alt, 'A "quoted" **caption**');
+  assert.equal(fragment.querySelector("strong").textContent, "Text");
 });
 
 test("admin lists oversized posts as disabled without opening an editor", async () => {

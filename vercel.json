@@ -9,11 +9,11 @@
   ],
   "headers": [
     {
-      "source": "/((?!admin(?:/|$)|news(?:/|$)|api(?:/|$)).*)",
+      "source": "/((?!admin(?:/|$)|api(?:/|$)).*)",
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "script-src-elem 'self' 'unsafe-inline' https://challenges.cloudflare.com; script-src-attr 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+          "value": "script-src-elem 'self' 'unsafe-inline' https://challenges.cloudflare.com; script-src-attr 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
         },
         {
           "key": "Content-Security-Policy-Report-Only",
@@ -30,7 +30,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'sha256-Uneg0R/q107B2aRkUlAQN/dFRLamCLouGYYfje8O0UU='; style-src 'self' 'sha256-6jHakrpx7BnJ9rGsbyCdtTJtSaZ6eh+9Cm7Vp3wMdWA='; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+          "value": "default-src 'self'; script-src 'self' 'sha256-hxv9Xnaasfx9uELQ11nD7s5TUBE036vW+8YO9CvJUJw='; style-src 'self' 'sha256-6jHakrpx7BnJ9rGsbyCdtTJtSaZ6eh+9Cm7Vp3wMdWA='; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         }
       ]
     },
@@ -43,25 +43,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'sha256-Uneg0R/q107B2aRkUlAQN/dFRLamCLouGYYfje8O0UU='; style-src 'self' 'sha256-6jHakrpx7BnJ9rGsbyCdtTJtSaZ6eh+9Cm7Vp3wMdWA='; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-        }
-      ]
-    },
-    {
-      "source": "/news",
-      "headers": [
-        {
-          "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-        }
-      ]
-    },
-    {
-      "source": "/news/(.*)",
-      "headers": [
-        {
-          "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+          "value": "default-src 'self'; script-src 'self' 'sha256-hxv9Xnaasfx9uELQ11nD7s5TUBE036vW+8YO9CvJUJw='; style-src 'self' 'sha256-6jHakrpx7BnJ9rGsbyCdtTJtSaZ6eh+9Cm7Vp3wMdWA='; img-src 'self' https: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         }
       ]
     },

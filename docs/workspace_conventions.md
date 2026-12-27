@@ -18,13 +18,13 @@
 | ├── `/source/about` | 关于页面 | 存放 `index.md`。 |
 | ├── `/source/friends` | 友情链接页面 | 存放 `index.md`。 |
 | ├── `/source/guestbook` | 留言板页面 | 存放 `index.md`。 |
-| ├── `/source/news` | 每日日报静态页 | `index.html` 只保留语义页面骨架，`news.css` 存放独立样式，`js/` 存放原生 ES Modules，`fonts/` 只存上线所需的 WOFF2、生成 CSS 和字体许可证，`data/` 保留管线历史产物及只读个人状态。个人状态文件虽由 Hexo `exclude` 与 `.vercelignore` 排除出静态部署，仍以公开 Git 仓库为后端，不得写入秘密或可识别个人身份的信息。可人工维护 `source/news/data/interest_profile.md` 的兴趣画像要点，归档期间不新增写回。 |
-| **`/api`** | Vercel Serverless 接口 | 后端业务逻辑。**一个文件对应一个明确的接口职责**。包括后台文章、更新日志、设置、会话、上传、评论管理和日报个人状态只读查询；非接口逻辑不要放进这里。 |
+| ├── `/source/news` | 日报归档 | 保留 `index.html`、`news.css`、`js/`、`fonts/` 和 `data/` 的源码及历史数据。整个目录由 Hexo `exclude` 与 `.vercelignore` 排除出部署，文件仍在公开 Git 仓库中，不得写入秘密或可识别个人身份的信息。归档期间不新增个人状态写回。 |
+| **`/api`** | Vercel Serverless 接口 | 后端业务逻辑。**一个文件对应一个明确的接口职责**。包括后台文章、更新日志、设置、会话、上传和评论管理。非接口逻辑不要放进这里。 |
 | **`/tools`** | 迁移和维护工具 | 存放如 `clean-post-inline-styles.mjs`、字体字符清单与生成脚本等一次性或维护工具；字体源 OTF 和工具中间产物不得入库。 |
 | **`/tests`** | 博客页面与后台的 Node 回归 | 按 `test_<范围>.mjs` 命名。前端回归由 `npm run test:post` 执行，`test_changelog_api.mjs` 随 `npm run test:news` 执行。套件清单见 `package.json`。日报测试归 `/news-pipeline/tests`。 |
 | **`/scripts`** | Hexo 构建期扩展 | Hexo 启动时自动加载的脚本，如 `twikoo-path.js` 覆盖主题注入点。只放构建期逻辑，前端资源仍归 `/source/js` 与 `/source/css`。 |
 | **`/news-pipeline`** | 每日日报生成管线 | Python 管线、新闻源、评分配置和测试。改日报生成逻辑只在这里动手。 |
-| **`/.github/workflows`** | GitHub Actions | 仅存放仓库自动化工作流：每日生成与云端五项质量台账 `daily-news.yml`、手动只读夹具质量探针 `objectivity-acceptance.yml`、人工复核回填 `rollout-manual-review.yml`、台账缺口检测 `rollout-heartbeat.yml`。生成和定时检查已停用。恢复后只有 `daily-news.yml` 允许自动 push，且仅限 `main` 分支上的 `source/news/data/`（commit 步骤同时判 `github.ref`，并显式 `git push origin HEAD:main`）。 |
+| **`/.github/workflows`** | GitHub Actions | 日报生成与质量台账 `daily-news.yml`、只读夹具检查 `objectivity-acceptance.yml`、人工复核回填 `rollout-manual-review.yml`、台账缺口检测 `rollout-heartbeat.yml`。日报无定时任务，手动运行的写入范围见[日报维护手册](news-maintenance.md#手动恢复与部署)。 |
 | **`/docs`** | 项目维护文档 | 根层存现行维护规范；`adr/` 存架构决策记录（顺序编号，只增不改）；`agents/` 存工程 Skill 的仓库级读写约定；`archive/` 只存仍有兼容、迁移或排障价值的历史记录；`visual-baselines/` 存页面回归基准图。完成的实施计划和一次性分析报告在结论并入对应维护文档后删除。 |
 
 ---
@@ -47,7 +47,7 @@
 ### 2.3 后端接口文件 (camelCase)
 - **规则**：小驼峰命名法，清晰表达接口意图。
 - **适用范围**：`/api/` 目录下的 Serverless 函数。
-- **示例**：`adminArticles.js`、`adminSettings.js`、`adminUpload.js`、`adminSession.js`、`newsState.js`。
+- **示例**：`adminArticles.js`、`adminSettings.js`、`adminUpload.js`、`adminSession.js`。
 - **特殊约定**：内部共享的工具模块，使用下划线前缀以区分对外接口，如 `_github.js`。
 
 ### 2.4 文档与配置文件
@@ -80,7 +80,7 @@
 👉 **动作**：修改 `source/news/data/interest_profile.md`，只编辑以 `- ` 开头的偏好要点；不要手工改 `daily/*.js`、`events.json`、`source_health.json`、`score_history.json`、`feed.xml` 或 `search_index.js`，这些由管线产出或重建。`score_history.json` 是动态精选线的内部账本，损坏时应让管线按静态线回退并重建，不要人工补历史分数。`vocab/*.js` 是已停用单词本的历史数据，也不要手工维护。
 
 **场景 7：我要维护日报个人状态**
-👉 **动作**：归档期间仅通过 `api/newsState.js` 读取已有记录，禁止恢复前端写入入口；数据与隐私边界见 [日报维护手册](news-maintenance.md#数据与隐私边界)。
+👉 **动作**：归档期间仅离线核对已有记录，原接口 `news-pipeline/archive/newsState.js` 仅供离线回归。数据与隐私边界见 [日报维护手册](news-maintenance.md#数据与隐私边界)。
 
 **场景 8：我要记录一个 Vercel 部署相关的深坑经验**
 👉 **动作**：博客后台、API 与评论知识写入 `docs/blog-maintenance.md`，日报运行与部署知识写入 `docs/news-maintenance.md`；只有项目定位、安装方式或顶层入口变化才修改根目录 `readme.md`。如果是代理必须始终遵守的规则边界，再同步 `AGENTS.md` / `CLAUDE.md`。

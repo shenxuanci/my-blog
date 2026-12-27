@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const {
   setCors,
+  createHttpError,
   sendJson,
   sendError,
   requireAdminWrite,
@@ -27,12 +28,12 @@ function matchesImageSignature(buffer, extension) {
       && buffer[2] === 0xff;
   }
   if (extension === 'gif') {
-    const signature = buffer.subarray(0, 6).toString('ascii');
+    const signature = buffer.subarray(0, 6).toString('latin1');
     return signature === 'GIF87a' || signature === 'GIF89a';
   }
   if (extension === 'webp') {
-    return buffer.subarray(0, 4).toString('ascii') === 'RIFF'
-      && buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+    return buffer.subarray(0, 4).toString('latin1') === 'RIFF'
+      && buffer.subarray(8, 12).toString('latin1') === 'WEBP';
   }
   return false;
 }
@@ -47,27 +48,27 @@ function parseUpload(body) {
 
   if (dataUrl) {
     const match = dataUrl.match(/^data:image\/([a-z0-9.+-]+);base64,(.+)$/i);
-    if (!match) throw new Error('Invalid image data');
-    extension = match[1].replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+    if (!match) throw createHttpError(400, 'Invalid image data');
+    extension = match[1].toLowerCase().replace('jpeg', 'jpg');
     base64 = match[2];
   }
 
   if (!ALLOWED_EXTENSIONS.has(extension)) {
-    throw new Error('Unsupported image type');
+    throw createHttpError(400, 'Unsupported image type');
   }
 
   if (base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
-    throw new Error('Invalid image encoding');
+    throw createHttpError(400, 'Invalid image encoding');
   }
   const buffer = Buffer.from(base64, 'base64');
   if (buffer.toString('base64') !== base64) {
-    throw new Error('Invalid image encoding');
+    throw createHttpError(400, 'Invalid image encoding');
   }
   if (!buffer.length || buffer.length > MAX_BYTES) {
-    throw new Error('Image is empty or too large');
+    throw createHttpError(400, 'Image is empty or too large');
   }
   if (!matchesImageSignature(buffer, extension)) {
-    throw new Error('Image content does not match its file type');
+    throw createHttpError(400, 'Image content does not match its file type');
   }
 
   return {
@@ -155,6 +156,6 @@ module.exports = async (req, res) => {
       }
     });
   } catch (error) {
-    return sendError(res, error, 400);
+    return sendError(res, error);
   }
 };

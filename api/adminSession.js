@@ -4,7 +4,7 @@ const {
   createAdminSession,
   createHttpError,
   readJsonBody,
-  requireAdminSession,
+  requireAdminScope,
   sendError,
   sendJson,
   setCors
@@ -55,7 +55,7 @@ async function handler(req, res) {
       return sendJson(res, 200, { success: true });
     }
     if (req.method === 'GET') {
-      requireAdminSession(req);
+      requireAdminScope(req);
       return sendJson(res, 200, { success: true, data: { authenticated: true } });
     }
     return sendJson(res, 405, { success: false, error: 'Method not allowed' });

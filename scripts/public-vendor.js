@@ -4,6 +4,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+// Fluid also supplies js/local-search.js. Give the local implementation
+// deterministic precedence regardless of theme and project asset load order.
+hexo.extend.filter.register('after_generate', () => {
+  hexo.route.set('js/local-search.js', fs.readFileSync(path.join(hexo.source_dir, 'js/local-search.js')));
+});
+
 // Keep Fluid's filenames while serving the exact npm-locked versions locally.
 const vendors = {
   clipboard: ['dist/clipboard.min.js', 'LICENSE'],

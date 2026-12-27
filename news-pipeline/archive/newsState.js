@@ -5,9 +5,9 @@ const {
   requireAdminSession,
   sendError,
   readTextFile
-} = require('./_github');
+} = require('../../api/_github');
 
-// Historical personal state is available only to authenticated readers.
+// Archived for offline tests only. Keep this handler outside Vercel's api/ directory.
 const STATE_FILES = {
   feedback: 'source/news/data/feedback.json',
   read_later: 'source/news/data/read_later.json',

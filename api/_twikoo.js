@@ -63,9 +63,8 @@ function safeUrl(value, { httpsOnly = false } = {}) {
   }
 }
 
-function assertCommentId(value) {
-  const id = String(value || '');
-  if (!COMMENT_ID_PATTERN.test(id)) {
+function assertCommentId(id) {
+  if (typeof id !== 'string' || !COMMENT_ID_PATTERN.test(id)) {
     throw createHttpError(400, 'Invalid comment id');
   }
   return id;

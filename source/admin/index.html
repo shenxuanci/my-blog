@@ -868,21 +868,34 @@
       return `${parts.year}-${parts.month}-${parts.day}`;
     }
 
-    async function api(path, options = {}) {
-      const response = await fetch(path, {
+    function fetchAdmin(path, options = {}) {
+      return fetch(path, {
         ...options,
         credentials: 'same-origin',
+        mode: 'same-origin',
+        redirect: 'error'
+      });
+    }
+
+    let sessionVersion = 0;
+    async function api(path, options = {}) {
+      const version = sessionVersion;
+      const response = await fetchAdmin(path, {
+        ...options,
         headers: {
           'Content-Type': 'application/json',
           ...(options.headers || {})
         }
       });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || data.success === false) {
-        const error = new Error(data.error || `请求失败: ${response.status}`);
+      const data = await response.json().catch(() => null);
+      if (version !== sessionVersion) throw new DOMException('Session changed', 'AbortError');
+      const missingData = options.method !== 'DELETE' && (!data?.data || typeof data.data !== 'object');
+      if (!response.ok || data?.success !== true || missingData) {
+        const error = new Error(data?.error || (response.ok
+          ? '后台服务暂不可用，请稍后重试或检查部署配置' : `请求失败: ${response.status}`));
         error.status = response.status;
         if (response.status === 401 && !options.signal?.aborted) {
-          persistDraftNow();
+          if (hasUnsavedArticle()) persistDraftNow();
           showLogin();
           setStatus('会话已过期，请重新登录；当前文章草稿已保留。', $('loginStatus'));
         }
@@ -897,6 +910,7 @@
     }
 
     function showLogin() {
+      sessionVersion++;
       logEditor.lock();
       resetProtection();
       $('adminView').classList.add('hidden');
@@ -915,11 +929,29 @@
       setStatus(`已加载 ${state.articles.length} 篇文章`);
     }
 
-    async function loadSettings() {
-      setStatus('正在读取站点设置...');
-      state.settings = await api('/api/adminSettings');
-      renderSettings();
-      setStatus('站点设置已读取');
+    async function syncSettings(method = 'GET') {
+      const save = method === 'POST';
+      const form = $('settingsForm');
+      if (form.inert || (save && !state.settings?.version)) return;
+      form.inert = true;
+      $('saveSettingsBtn').disabled = true;
+      setStatus(save ? '正在保存站点设置...' : '正在读取站点设置...');
+      try {
+        const settings = await api('/api/adminSettings', save ? {
+          method,
+          body: JSON.stringify({ version: state.settings.version, settings: settingsFormValues() })
+        } : {});
+        if (typeof settings?.version !== 'string' || !settings.version ||
+            typeof settings.title !== 'string' || !settings.nav || typeof settings.nav !== 'object') {
+          throw new Error('后台服务暂不可用，请稍后重试或检查部署配置');
+        }
+        state.settings = settings;
+        renderSettings();
+        setStatus(save ? '站点设置已提交到 GitHub，Vercel 会自动重新部署' : '站点设置已读取');
+      } finally {
+        form.inert = false;
+        $('saveSettingsBtn').disabled = !state.settings?.version;
+      }
     }
 
     function renderSettings() {
@@ -965,10 +997,10 @@
         && JSON.stringify(settingsFormValues()) !== state.settingsBaseline;
     }
 
-    function confirmSettingsDiscard() {
+    function confirmSettingsDiscard(reset = true) {
       if (!hasUnsavedSettings()) return true;
       if (!confirm('站点设置尚未保存，确认放弃修改吗？')) return false;
-      renderSettings();
+      if (reset) renderSettings();
       return true;
     }
 
@@ -1000,7 +1032,7 @@
 
       if (!state.settings) {
         state.settingsBaseline = JSON.stringify(settingsFormValues());
-        await loadSettings();
+        await syncSettings();
       }
     }
 
@@ -1342,27 +1374,6 @@
       if (!state.comments.loaded) await loadComments();
     }
 
-    async function saveSettings(event) {
-      event.preventDefault();
-      $('saveSettingsBtn').disabled = true;
-      setStatus('正在保存站点设置...');
-
-      try {
-        state.settings = await api('/api/adminSettings', {
-          method: 'POST',
-          body: JSON.stringify({
-            settings: settingsFormValues()
-          })
-        });
-        renderSettings();
-        setStatus('站点设置已提交到 GitHub，Vercel 会自动重新部署');
-      } catch (error) {
-        setStatus(error.message);
-      } finally {
-        $('saveSettingsBtn').disabled = false;
-      }
-    }
-
     function renderCategoryOptions() {
       $('categoryOptions').innerHTML = state.categories
         .map((category) => `<option value="${escapeHtml(category)}"></option>`)
@@ -1406,7 +1417,12 @@
 
     function updateCoverPreview() {
       const url = $('coverUrl').value.trim() || defaultCover($('category').value.trim());
-      $('coverPreview').src = url;
+      const safe = safeMarkdownUrl(url);
+      if (safe.startsWith('#') || /^(?:mailto|tel):/i.test(safe)) {
+        $('coverPreview').removeAttribute('src');
+      } else {
+        $('coverPreview').src = safe;
+      }
     }
 
     function articleFormValues() {
@@ -1496,7 +1512,7 @@
       persistDraftNow();
     }
 
-    function confirmArticleDiscard() {
+    function confirmArticleDiscard(clear = true) {
       if (!hasUnsavedArticle() && !state.pendingDraft) return true;
       if (hasUnsavedArticle()) persistDraftNow();
       const draft = state.pendingDraft?.draft || storedDraft() || editorTools.createSessionDraft(
@@ -1504,8 +1520,16 @@
         state.uploadedDuringDraft
       );
       if (!confirm(editorTools.draftDiscardMessage(draft))) return false;
-      clearDraft();
+      if (clear) clearDraft();
       return true;
+    }
+
+    // Saving a new revision keeps this editor open. Switching articles or sessions does not.
+    let editorVersion = 0;
+    function watchEditor() {
+      const editor = editorVersion;
+      const session = sessionVersion;
+      return () => editor === editorVersion && session === sessionVersion;
     }
 
     async function restoreSessionDraft() {
@@ -1513,11 +1537,13 @@
       if (!draft) return;
       let remote = null;
       if (draft.filePath) {
+        const isCurrent = watchEditor();
         try {
           remote = await api(`/api/adminArticles?filePath=${encodeURIComponent(draft.filePath)}`);
         } catch (error) {
-          if (error.status === 401) return;
+          if (error.status === 401 || error.name === 'AbortError') return;
         }
+        if (!isCurrent() || storedDraft()?.savedAt !== draft.savedAt) return;
       } else {
         remote = {
           filePath: '',
@@ -1542,7 +1568,8 @@
       setStatus('检测到会话草稿，但远端文章已变化；请先复制内容，或明确恢复冲突草稿。');
     }
 
-    function showEditor(article = null) {
+    function showEditor(article = null, sameEditor = false) {
+      if (!sameEditor) editorVersion++;
       state.current = article;
       state.coverTouched = Boolean(article?.index_img && article.index_img !== defaultCover(article.category));
       $('emptyState').classList.add('hidden');
@@ -1595,6 +1622,7 @@
     }
 
     function closeEditor() {
+      editorVersion++;
       state.current = null;
       state.articleBaseline = '';
       $('editorForm').classList.add('hidden');
@@ -1621,33 +1649,32 @@
     }
 
     function renderMarkdown(markdown) {
-      const codeBlocks = [];
+      const fragments = [];
       const source = String(markdown || '');
-      let marker = '@@CODE_BLOCK_';
+      let marker = '@@PREVIEW_';
       while (source.includes(marker)) marker += '_';
-      let html = source.replace(/```([\s\S]*?)```/g, (_, code) => {
-        codeBlocks.push(`<pre><code>${escapeHtml(code.trim())}</code></pre>`);
-        return `${marker}${codeBlocks.length - 1}@@`;
-      });
+      // Protect generated attributes from subsequent Markdown substitutions.
+      const protect = html => `${marker}${fragments.push(html) - 1}@@`;
+      let html = source.replace(/```([\s\S]*?)```|(!?)\[([^\]\n]*)\]\(([^)\n]+)\)/g,
+        (_, code, image, label, url) => {
+          if (code !== undefined) return protect(`<pre><code>${escapeHtml(code.trim())}</code></pre>`);
+          const target = escapeHtml(safeMarkdownUrl(url));
+          const text = escapeHtml(label);
+          return protect(image
+            ? `<img src="${target}" alt="${text}">`
+            : `<a href="${target}" target="_blank" rel="noopener noreferrer">${text}</a>`);
+        });
 
       html = escapeHtml(html)
         .replace(/^### (.+)$/gm, '<h3>$1</h3>')
         .replace(/^## (.+)$/gm, '<h2>$1</h2>')
         .replace(/^# (.+)$/gm, '<h1>$1</h1>')
-        .replace(/!\[([^\]]*)\]\(([^)]+)\)/g,
-          (_, alt, url) => `<img src="${safeMarkdownUrl(url)}" alt="${alt}">`)
-        .replace(/\[([^\]]+)\]\(([^)]+)\)/g,
-          (_, text, url) => `<a href="${safeMarkdownUrl(url)}" target="_blank" rel="noopener noreferrer">${text}</a>`)
         .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
         .replace(/\n{2,}/g, '</p><p>')
         .replace(/\n/g, '<br>');
 
       html = `<p>${html}</p>`.replace(/<p>\s*<\/p>/g, '');
-      codeBlocks.forEach((block, index) => {
-        // 用函数形式回填：字符串形式会让代码块里的 $&、$`、$' 被当成替换模式展开。
-        html = html.replace(`${marker}${index}@@`, () => block);
-      });
-      return html;
+      return html.replace(new RegExp(marker + '(\\d+)@@', 'g'), (_, index) => fragments[index]);
     }
 
     function updatePreview() {
@@ -1751,7 +1778,7 @@
       }
     }
 
-    async function uploadImage(file, purpose) {
+    async function uploadImage(file, purpose, isCurrent) {
       const maxDim = purpose === 'cover' ? 1920 : 1600;
       let dataUrl;
       let fileName = file.name;
@@ -1768,6 +1795,7 @@
         fileName = file.name.replace(/\.[^.]+$/, '') + '.' + OUTPUT_EXT;
       }
 
+      if (!isCurrent()) return;
       const result = await api('/api/adminUpload', {
         method: 'POST',
         body: JSON.stringify({
@@ -1776,6 +1804,9 @@
           dataUrl
         })
       });
+      if (typeof result.url !== 'string' || !result.url.startsWith('/images/') || result.path !== 'source' + result.url) {
+        throw new Error('后台服务暂不可用，请稍后重试或检查部署配置');
+      }
       // 返回的 url 指向刚提交、尚未部署的静态文件，Vercel 重建前请求会 404；
       // 一并带上本地压缩结果供上传后即时预览。
       return { ...result, previewDataUrl: dataUrl };
@@ -1784,30 +1815,46 @@
     async function savePost(event) {
       event.preventDefault();
       const saveBtn = $('saveBtn');
+      if (saveBtn.disabled) return;
       saveBtn.disabled = true;
+      persistDraftNow();
       setStatus('正在提交...');
 
       try {
+        const isCurrent = watchEditor();
+        const submitted = articleFormValues();
         const article = {
-          filePath: $('filePath').value,
-          sha: state.current?.sha || '',
-          title: $('title').value.trim(),
-          date: $('date').value,
-          category: $('category').value.trim(),
-          index_img: $('coverUrl').value.trim(),
-          content: $('content').value
+          ...submitted,
+          title: submitted.title.trim(),
+          category: submitted.category.trim(),
+          index_img: submitted.index_img.trim()
         };
 
         const saved = await api('/api/adminArticles', {
           method: 'POST',
           body: JSON.stringify({ article })
         });
+        if (typeof saved?.sha !== 'string' || !saved.sha || typeof saved.content !== 'string' ||
+            typeof saved.filePath !== 'string' || !saved.filePath ||
+            (article.filePath && article.filePath !== saved.filePath)) {
+          throw new Error('无法确认提交结果，已保留编辑内容。请刷新后核对。');
+        }
 
         setStatus('已提交到 GitHub，Vercel 会自动重新部署');
-        clearDraft();
-        state.current = saved;
+        if (isCurrent()) {
+          if (articleFingerprint(articleFormValues()) === articleFingerprint(submitted)) {
+            clearDraft();
+            showEditor(saved, true);
+          } else {
+            // Keep edits made during the request, based on the newly saved version.
+            state.current = saved;
+            state.articleBaseline = articleFingerprint(saved);
+            $('filePath').value = saved.filePath;
+            $('deleteBtn').classList.remove('hidden');
+            persistDraftNow();
+          }
+        }
         await loadAll();
-        showEditor(saved);
       } catch (error) {
         setStatus(error.message);
       } finally {
@@ -1818,6 +1865,7 @@
     async function deleteCurrentPost() {
       if (!state.current?.filePath) return;
       if (!confirm(`确认删除《${state.current.title}》？`)) return;
+      const isCurrent = watchEditor();
 
       $('deleteBtn').disabled = true;
       setStatus('正在删除...');
@@ -1827,9 +1875,10 @@
           method: 'DELETE',
           body: JSON.stringify({ filePath: state.current.filePath, sha: state.current.sha })
         });
-        clearDraft();
-        state.articleBaseline = articleFingerprint(articleFormValues());
-        hideEditor();
+        if (isCurrent()) {
+          clearDraft();
+          closeEditor();
+        }
         await loadAll();
         setStatus('文章已删除');
       } catch (error) {
@@ -1839,22 +1888,28 @@
       }
     }
 
+    function authenticated(response, result) {
+      return response.ok && result?.success === true && result.data?.authenticated === true;
+    }
+
     $('loginForm').addEventListener('submit', async (event) => {
       event.preventDefault();
       const field = $('adminToken');
       const submit = event.currentTarget.querySelector('button[type="submit"]');
       if (submit.disabled) return;
       submit.disabled = true;
-      const token = field.value.trim();
+      // A delayed startup probe must not override this login attempt.
+      sessionVersion++;
       setStatus('正在登录...', $('loginStatus'));
 
       try {
-        const sessionResponse = await fetch('/api/adminSession', {
+        const request = fetchAdmin('/api/adminSession', {
           method: 'POST',
-          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token })
-        }).catch(() => { throw new Error('无法连接后台，请检查网络后重试'); });
+          body: JSON.stringify({ token: field.value.trim() })
+        });
+        field.value = '';
+        const sessionResponse = await request.catch(() => { throw new Error('无法连接后台，请检查网络后重试'); });
         const status = sessionResponse.status;
         if (status === 429) {
           const seconds = Number(sessionResponse.headers.get('Retry-After'));
@@ -1868,7 +1923,7 @@
         if (status === 401 && result?.success === false && result.error === 'Unauthorized') {
           throw new Error('后台口令错误');
         }
-        if (!sessionResponse.ok || result?.success !== true || result.data?.authenticated !== true) {
+        if (!authenticated(sessionResponse, result)) {
           throw new Error('登录接口响应异常，请检查站点地址后重试');
         }
         showAdmin();
@@ -1888,16 +1943,35 @@
         await restoreSessionDraft();
       } catch (error) {
         if (error.status !== 401) {
-          showAdmin();
           setStatus(`登录成功，但文章列表加载失败：${error.message}。请点击刷新重试。`);
         }
       }
     });
 
     $('logoutBtn').addEventListener('click', async () => {
-      if (!confirmArticleDiscard() || !confirmSettingsDiscard()) return;
-      await fetch('/api/adminSession', { method: 'DELETE', credentials: 'same-origin' }).catch(() => {});
-      showLogin();
+      if (!confirmArticleDiscard(false) || !confirmSettingsDiscard(false)) return;
+      $('adminView').inert = true;
+      try {
+        await api('/api/adminSession', { method: 'DELETE' });
+        clearDraft();
+        closeEditor();
+        $('editorForm').reset();
+        $('preview').replaceChildren();
+        $('coverPreview').removeAttribute('src');
+        state.settings = null;
+        renderSettings();
+        state.comments.requestId++;
+        Object.assign(state.comments, { items: [], page: 1, total: 0, keyword: '', loaded: false, loading: false });
+        $('commentsKeyword').value = '';
+        $('commentsStatus').textContent = '';
+        renderComments();
+        showPostsView();
+        showLogin();
+      } catch (error) {
+        setStatus(error.status ? error.message : '无法连接后台，请检查网络后重试');
+      } finally {
+        $('adminView').inert = false;
+      }
     });
 
     const logEditor = createChangelogEditor(api);
@@ -1918,7 +1992,8 @@
         return;
       }
       if (!$('settingsView').classList.contains('hidden')) {
-        loadSettings().catch((error) => setStatus(`加载失败：${error.message}。请重试。`));
+        if (!confirmSettingsDiscard(false)) return;
+        syncSettings().catch((error) => setStatus(`加载失败：${error.message}。请重试。`));
         return;
       }
       loadAll().catch((error) => setStatus(`加载失败：${error.message}。请重试。`));
@@ -1950,9 +2025,12 @@
       state.comments.page += 1;
       loadComments().catch((error) => { $('commentsStatus').textContent = error.message; });
     });
-    $('settingsForm').addEventListener('submit', saveSettings);
+    $('settingsForm').addEventListener('submit', event => {
+      event.preventDefault();
+      syncSettings('POST').catch(error => setStatus(error.message));
+    });
     $('reloadSettingsBtn').addEventListener('click', () => {
-      if (confirmSettingsDiscard()) loadSettings().catch((error) => setStatus(error.message));
+      if (confirmSettingsDiscard(false)) syncSettings().catch((error) => setStatus(error.message));
     });
     $('newPostBtn').addEventListener('click', newPost);
     $('cancelBtn').addEventListener('click', hideEditor);
@@ -2024,10 +2102,12 @@
     $('coverFile').addEventListener('change', async (event) => {
       const file = event.target.files[0];
       if (!file) return;
+      const isCurrent = watchEditor();
       setStatus('正在上传封面...');
 
       try {
-        const image = await uploadImage(file, 'cover');
+        const image = await uploadImage(file, 'cover', isCurrent);
+        if (!isCurrent()) return;
         state.uploadedDuringDraft = true;
         $('coverUrl').value = image.url;
         state.coverTouched = true;
@@ -2036,7 +2116,7 @@
         scheduleDraft();
         setStatus('封面已上传，部署完成后线上生效');
       } catch (error) {
-        setStatus(error.message);
+        if (isCurrent()) setStatus(error.message);
       } finally {
         event.target.value = '';
       }
@@ -2045,15 +2125,17 @@
     $('contentImageFile').addEventListener('change', async (event) => {
       const file = event.target.files[0];
       if (!file) return;
+      const isCurrent = watchEditor();
       setStatus('正在上传图片...');
 
       try {
-        const image = await uploadImage(file, 'content');
+        const image = await uploadImage(file, 'content', isCurrent);
+        if (!isCurrent()) return;
         state.uploadedDuringDraft = true;
         insertAtCursor(`\n![${file.name}](${image.url})\n`);
         setStatus('图片已插入');
       } catch (error) {
-        setStatus(error.message);
+        if (isCurrent()) setStatus(error.message);
       } finally {
         event.target.value = '';
       }
@@ -2067,9 +2149,12 @@
         event.target.value = '';
         return;
       }
+      const isCurrent = watchEditor();
       try {
+        const source = await file.text();
+        if (!isCurrent()) return;
         const replacement = editorTools.markdownImportReplacement({
-          source: await file.text(),
+          source,
           title: $('title').value
         });
         $('title').value = replacement.title;
@@ -2078,7 +2163,7 @@
         scheduleDraft();
         setStatus('Markdown 已导入');
       } catch (error) {
-        setStatus(`Markdown 导入失败：${error.message}`);
+        if (isCurrent()) setStatus(`Markdown 导入失败：${error.message}`);
       } finally {
         event.target.value = '';
       }
@@ -2127,15 +2212,22 @@
     // 会话在 cookie 里，刷新页面不该被踢回登录框。
     (async () => {
       showLogin();
+      const version = sessionVersion;
       try {
-        const response = await fetch('/api/adminSession', { credentials: 'same-origin' });
+        const response = await fetchAdmin('/api/adminSession');
         if (!response.ok) return;
-        showAdmin();
+        const result = await response.json().catch(() => null);
+        if (version !== sessionVersion || !authenticated(response, result)) return;
+      } catch {
+        if (version === sessionVersion) setStatus('无法连接后台，请检查网络后重试', $('loginStatus'));
+        return;
+      }
+      showAdmin();
+      try {
         await loadAll();
         await restoreSessionDraft();
       } catch (error) {
         if (error?.status === 401) return;
-        showAdmin();
         setStatus(`文章列表加载失败：${error.message || '未知错误'}。请点击刷新重试。`);
       }
     })();

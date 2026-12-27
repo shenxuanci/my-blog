@@ -128,9 +128,13 @@ module.exports = async (req, res) => {
     if (req.method === 'POST') {
       // JSON includes field names and editor metadata in addition to the file body.
       const body = await readJsonBody(req, MAX_EDITABLE_FILE_BYTES * 2);
-      const article = body.article || {};
-      const coverMap = await readCoverMap();
+      const article = body.article;
+      // An omitted body is not an instruction to erase the existing article.
+      if (typeof article?.title !== 'string' || typeof article.content !== 'string') {
+        throw createHttpError(400, 'Article title and content must be strings');
+      }
       let filePath = article.filePath ? validatePostPath(article.filePath) : '';
+      const coverMap = await readCoverMap();
       let existing = null;
       let sha = '';
 

@@ -67,12 +67,32 @@ test('Siteverify fails closed and only successful verifications consume shared s
   await send('later');
 });
 
+test('comment refresh retries failed configuration and leaves the form draft intact', async () => {
+  let offline = true;
+  const widget = {
+    comment: 'draft',
+    async initConfig() { if (offline) throw new Error('offline'); },
+    async initComments() { this.comments = ['reply']; }
+  };
+  await client.refreshComments.call(widget);
+  assert.equal(widget.loading, false);
+  assert.match(widget.errorMessage, /刷新/);
+  assert.deepEqual(widget.comments, []);
+  offline = false;
+  await client.refreshComments.call(widget);
+  assert.equal(widget.errorMessage, '');
+  assert.deepEqual(widget.comments, ['reply']);
+  assert.equal(widget.comment, 'draft');
+});
+
 test('pinned client propagates load failure, permits retry and rejects previews', async () => {
   const source = readFileSync(createRequire(import.meta.url).resolve('twikoo'), 'utf8');
   const bundle = client.buildClient(source);
   new vm.Script(bundle);
   assert.doesNotMatch(bundle, /t\("tk-admin",|show-admin-entry/);
   assert.match(bundle, /click:e.refresh/);
+  assert.ok(bundle.includes(client.refreshComments.toString()));
+  assert.ok(!bundle.includes('this.initConfig(),this.initComments()'));
   const context = { location: { origin: 'https://aoiblog.top' }, window: {}, setTimeout, clearTimeout,
     document: { createElement: () => ({ remove() {} }), head: { appendChild: script => script.onerror() } } };
   const verify = vm.runInNewContext('(' + client.createVerifier.toString() + ')()', context);

@@ -5,6 +5,43 @@ import vm from "node:vm";
 import ejs from "ejs";
 import { marked } from "marked";
 import { JSDOM } from "jsdom";
+import jquery from "jquery";
+
+test("local search treats punctuation literally and only renders text and site links", async t => {
+  const dom = new JSDOM('<div id="modalSearch"><input id="local-search-input"><div id="local-search-result"></div></div>',
+    { runScripts: "outside-only", url: "https://example.test/" });
+  const { window } = dom;
+  t.after(() => window.close());
+  const $ = jquery(window);
+  const input = $("#local-search-input");
+  const result = $("#local-search-result");
+  const modal = $("#modalSearch");
+  const request = $.Deferred();
+  let requests = 0;
+  $.ajax = () => { requests++; return request; };
+  window.CONFIG = { search_path: "/local-search.xml" };
+  window.eval(await readFile(new URL("../source/js/local-search.js", import.meta.url), "utf8"));
+
+  modal.trigger("show.bs.modal");
+  input.val("c++")[0].dispatchEvent(new window.Event("input"));
+  request.resolve($.parseXML(`<search>
+    <entry><url>/post/</url><title>&lt;b&gt;C++&lt;/b&gt;</title>
+      <content><![CDATA[<p>Learn C++ [notes] &amp; &lt;sample&gt;</p>]]></content></entry>
+    <entry><url>//example.org/</url><title>C++</title></entry>
+  </search>`));
+  assert.equal(result.find("a").length, 1);
+  assert.equal(result.find("a").attr("href"), "/post/");
+  assert.equal(result.find("a").text(), "<b>C++</b>");
+  assert.equal(result.find("b,sample").length, 0);
+  assert.equal(result.find(".search-word").text(), "C++");
+  assert.match(result.find("p").text(), /& <sample>/);
+  modal.trigger("hidden.bs.modal");
+  assert.equal(result.children().length, 0);
+  modal.trigger("show.bs.modal");
+  input.val("[")[0].dispatchEvent(new window.Event("input"));
+  assert.equal(result.find(".search-word").text(), "[");
+  assert.equal(requests, 1);
+});
 
 const scriptSource = await readFile(
   new URL("../source/js/aoiblog-home.js", import.meta.url),

@@ -6,10 +6,10 @@
 
 - 这是一个 Hexo + Fluid + Vercel 静态博客项目。
 - 文章 Markdown 位于 `source/_posts/`。更新日志由 `scripts/changelog.js` 读取 `source/_data/changelog.json` 生成，维护方式见[博客维护手册](docs/blog-maintenance.md#更新日志)。
-- Vercel API 路由位于 `api/`，用于在线后台文章发布、更新日志、设置与评论管理，以及已登录用户的日报个人状态只读查询。日报生成和定时检查保持停用。
+- Vercel API 路由位于 `api/`，用于在线后台文章发布、更新日志、设置与评论管理。日报页面、数据和个人状态接口已下线，生成和定时检查保持停用。
 - 评论管理仅在博客后台提供。评论服务独立部署，主域名、凭据和联调边界见 [博客维护手册](docs/blog-maintenance.md#评论防护部署)。
 - 在线后台页面位于 `source/admin/index.html`。
-- 每日日报静态页位于 `source/news/`，数据由 `news-pipeline/` 生成。
+- 日报源码和历史数据保留在 `source/news/`，原个人状态接口保留在 `news-pipeline/archive/newsState.js`，均不参与部署。
 - 维护规范放在 `docs/`，历史重构记录放在 `docs/archive/`。
 
 ## 修改边界
@@ -29,9 +29,9 @@
 - `source/js/` 和 `source/css/` 存放自定义前端脚本和样式。
 - `scripts/` 存放 Hexo 构建期扩展（如覆盖主题注入点、改写渲染产物），由 Hexo 自动加载，不是前端资源。
 - `source/admin/` 存放在线后台页面。
-- `source/news/` 存放每日日报静态页面和生成数据，`source/news/data/` 是线上数据目录。
+- `source/news/` 存放日报静态页面和生成数据，`source/news/data/` 是公开仓库中的历史数据目录。
 - `source/about/`、`source/friends/`、`source/guestbook/` 存放独立页面的 Markdown 源文件。
-- `api/` 存放业务 API 接口。每个文件只负责一件事，使用 camelCase 命名，例如 `adminArticles.js`、`newsState.js`。
+- `api/` 存放业务 API 接口。每个文件只负责一件事，使用 camelCase 命名，例如 `adminArticles.js`、`adminSettings.js`。
 - `tools/` 存放迁移和维护工具脚本。
 - `tests/` 存放博客页面与后台的 Node 回归（前端由 `test:post` 执行，更新日志 API 由 `test:news` 执行）；日报相关测试归 `news-pipeline/tests/`，不要放这里。
 - `docs/` 存放维护规范与项目文档；`docs/archive/` 只存仍有兼容、迁移或排障价值的历史记录。
@@ -79,4 +79,4 @@
 - 使用简短的英文提交信息。
 - 除非用户明确要求，否则不要执行 `git push`。
 - 除非用户明确要求，否则不要回退用户自己的改动。
-- 唯一例外：`.github/workflows/daily-news.yml` 仅在明确恢复调度后可以每日自动 commit + push `main` 分支上的 `source/news/data/`，不得扩大到其他分支或路径。
+- 日报工作流不设定时触发。仅在用户明确恢复日报后，才可在 `main` 手动选择 `daily-news.yml` 的 `publish`。工作流只允许提交和推送 `source/news/data/` 下的生成数据，排除个人状态。

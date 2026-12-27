@@ -388,6 +388,31 @@ test("deleting a root with replies is blocked while deleting a reply is allowed"
   });
 });
 
+test("moderation requires explicit string inputs and confirmation of exactly one deletion", async () => {
+  await withAdminEnv(async () => {
+    let calls = 0;
+    globalThis.fetch = async (_url, options) => {
+      calls++;
+      const { event } = JSON.parse(options.body);
+      return jsonResponse(event === "COMMENT_GET_FOR_ADMIN"
+        ? { code: 0, count: 1, data: [root] } : { code: 0, deleted: 2 });
+    };
+    for (const req of [
+      request("DELETE", { id: ["root01"] }),
+      request("PATCH", { id: "root01", action: ["hide"] })
+    ]) {
+      const res = mockResponse();
+      await adminComments(req, res);
+      assert.equal(res.statusCode, 400);
+    }
+    assert.equal(calls, 0);
+    const res = mockResponse();
+    await adminComments(request("DELETE", { id: "root01" }), res);
+    assert.equal(res.statusCode, 502);
+    assert.equal(calls, 2);
+  });
+});
+
 test("comment API rejects invalid input and private sessions", async () => {
   await withAdminEnv(async () => {
     const bad = mockResponse();

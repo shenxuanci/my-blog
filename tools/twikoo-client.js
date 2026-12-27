@@ -52,6 +52,22 @@ function createVerifier() {
   };
 }
 
+// The pinned client starts an unobserved config request and retries only the
+// list. A failed config load must be recoverable from the same refresh button.
+async function refreshComments() {
+  this.comments = [];
+  this.errorMessage = '';
+  this.loading = true;
+  try {
+    await this.initConfig();
+    await this.initComments();
+  } catch {
+    this.errorMessage = '评论加载失败，请刷新重试';
+  } finally {
+    this.loading = false;
+  }
+}
+
 function buildClient(source) {
   const start = source.indexOf('initTurnstile:function');
   const end = source.indexOf('initGeeTest:function', start);
@@ -63,9 +79,18 @@ function buildClient(source) {
   // Never mount the native admin component or wire its entry on public pages.
   const root = 't("tk-comments",{attrs:{"show-admin-entry":e.showAdminEntry},on:{admin:function(t){e.showAdmin=!0}}}),e._v(" "),t("tk-footer"),e._v(" "),t("tk-admin",{attrs:{show:e.showAdmin},on:{close:function(t){e.showAdmin=!1}}})';
   if (source.split(root).length !== 2) throw new Error('Review Twikoo public component tree');
+  const mount = 'this.initConfig(),this.initComments()';
+  const refresh = 'refresh:function(){this.comments=[],this.initComments()}';
+  const listError = 't.errorMessage=n.t0.message';
+  if (![mount, refresh, listError].every(part => source.split(part).length === 2)) {
+    throw new Error('Review Twikoo comment loading and retry behavior');
+  }
   return (source.slice(0, start) + methods + source.slice(end))
+    .replace(mount, 'this.refresh()')
+    .replace(refresh, () => 'refresh:' + refreshComments.toString())
+    .replace(listError, 't.errorMessage="评论加载失败，请刷新重试"')
     .replace(root, 't("tk-comments"),e._v(" "),t("tk-footer")')
     .replace(guard, 'false');
 }
 
-module.exports = { buildClient, createVerifier };
+module.exports = { buildClient, createVerifier, refreshComments };

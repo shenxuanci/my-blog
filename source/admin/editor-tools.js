@@ -154,11 +154,12 @@
 
   function safeMarkdownUrl(value) {
     const url = String(value || "").trim();
-    if (!url || /[\u0000-\u001f\u007f]/.test(url) || /^\/\//.test(url)) return "#";
+    if (!url || /[\u0000-\u001f\u007f\\]/.test(url) || /^\/\//.test(url)) return "#";
     if (url.startsWith("#")) return url;
     try {
       const parsed = new URL(url, "https://preview.invalid/admin/");
       if (!["http:", "https:", "mailto:", "tel:"].includes(parsed.protocol)) return "#";
+      if (parsed.username || parsed.password) return "#";
       return url;
     } catch {
       return "#";

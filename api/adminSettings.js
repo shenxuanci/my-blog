@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const {
   setCors,
   sendJson,
@@ -87,11 +88,14 @@ function replaceInBlock(source, blockName, pattern, replacer, missingMessage) {
 }
 
 function assertPlainValue(label, value, maxLength, { allowQuotes = true } = {}) {
-  const text = String(value ?? '');
+  if (typeof value !== 'string') {
+    throw createHttpError(400, `${label} must be a string`);
+  }
+  const text = value;
   if (/[\r\n]/.test(text)) {
     throw createHttpError(400, `${label} must not contain line breaks`);
   }
-  if (!allowQuotes && /[\u0000-\u001f\u007f]/.test(text)) {
+  if (/[\u0000-\u001f\u007f]/.test(text)) {
     throw createHttpError(400, `${label} must not contain control characters`);
   }
   if (!allowQuotes && /["\\]/.test(text)) {
@@ -184,8 +188,14 @@ function setNav(source, nav) {
   return next;
 }
 
+// Cover both complete files, including fields the editor does not expose.
+function settingsVersion(siteConfig, fluidConfig) {
+  return createHash('sha256').update(JSON.stringify([siteConfig, fluidConfig])).digest('hex');
+}
+
 function extractSettings(siteConfig, fluidConfig) {
   return {
+    version: settingsVersion(siteConfig, fluidConfig),
     title: readScalar(siteConfig, 'title'),
     subtitle: readScalar(siteConfig, 'subtitle'),
     slogan: readSlogan(fluidConfig),
@@ -266,6 +276,13 @@ async function handler(req, res) {
 
   try {
     requireAdminWrite(req);
+    if (!['GET', 'POST'].includes(req.method)) {
+      throw createHttpError(405, 'Method not allowed');
+    }
+    const body = req.method === 'POST' ? await readJsonBody(req) : null;
+    if (body && (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings))) {
+      throw createHttpError(400, 'Expected a settings object');
+    }
 
     const siteFile = await readTextFile(SITE_CONFIG);
     const fluidFile = await readTextFile(FLUID_CONFIG);
@@ -277,27 +294,27 @@ async function handler(req, res) {
       });
     }
 
-    if (req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const next = applySettings(siteFile.content, fluidFile.content, body.settings || {});
-
-      const files = [];
-      if (next.siteConfig !== siteFile.content) files.push({ path: SITE_CONFIG, content: next.siteConfig });
-      if (next.fluidConfig !== fluidFile.content) files.push({ path: FLUID_CONFIG, content: next.fluidConfig });
-      await putTextFilesAtomic(files, 'update site settings', {
-        expectedFiles: [
-          { path: SITE_CONFIG, sha: siteFile.sha },
-          { path: FLUID_CONFIG, sha: fluidFile.sha }
-        ]
-      });
-
-      return sendJson(res, 200, {
-        success: true,
-        data: extractSettings(next.siteConfig, next.fluidConfig)
-      });
+    // Existing CLI callers may omit the editor version. Always check a supplied version.
+    if ((!req.headers?.authorization || Object.hasOwn(body, 'version'))
+      && body.version !== settingsVersion(siteFile.content, fluidFile.content)) {
+      throw createHttpError(409, '站点设置已变化，请重新读取后再保存');
     }
+    const next = applySettings(siteFile.content, fluidFile.content, body.settings);
 
-    return sendJson(res, 405, { success: false, error: 'Method not allowed' });
+    const files = [];
+    if (next.siteConfig !== siteFile.content) files.push({ path: SITE_CONFIG, content: next.siteConfig });
+    if (next.fluidConfig !== fluidFile.content) files.push({ path: FLUID_CONFIG, content: next.fluidConfig });
+    await putTextFilesAtomic(files, 'update site settings', {
+      expectedFiles: [
+        { path: SITE_CONFIG, sha: siteFile.sha },
+        { path: FLUID_CONFIG, sha: fluidFile.sha }
+      ]
+    });
+
+    return sendJson(res, 200, {
+      success: true,
+      data: extractSettings(next.siteConfig, next.fluidConfig)
+    });
   } catch (error) {
     return sendError(res, error);
   }

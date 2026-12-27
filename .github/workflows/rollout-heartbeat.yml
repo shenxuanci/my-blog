@@ -1,15 +1,12 @@
-# 日报验收心跳：确认前一北京日期确实留下了台账记录
+# 日报验收心跳仅保留手动检查入口，默认检查前一北京日期的台账记录。
 #
 # - 每日台账由 daily-news.yml 的 rollout-review job 写入；本 workflow 只做缺口检测。
-# - 若前一日完全没有台账评论（Actions 停跑、定时任务被跳过等），补一条 neutral 缺口行：
+# - 若目标日期完全没有台账评论，补一条 neutral 缺口行：
 #   所有门冻结，不计入也不清零，并发出告警。
 # - 不调用 LLM，不改配置，不关闭任何 Issue。
 name: Rollout Heartbeat
 
 on:
-  schedule:
-    # 18:00 UTC = 北京 02:00，晚于当日 07:00 的日报跑批
-    - cron: "0 18 * * *"
   workflow_dispatch:
     inputs:
       date:

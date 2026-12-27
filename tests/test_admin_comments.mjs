@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom";
 
 const require = createRequire(import.meta.url);
 const tools = require("../source/admin/comment-tools.js");
+const tick = () => new Promise(resolve => setImmediate(resolve));
 
 async function openAdmin(t, fetch) {
   const html = await readFile(new URL("../source/admin/index.html", import.meta.url), "utf8");
@@ -20,9 +21,243 @@ async function openAdmin(t, fetch) {
     window.eval(script.src ? await readFile(new URL("../source" + new URL(script.src).pathname, import.meta.url), "utf8")
       : script.textContent);
   }
-  await new Promise(resolve => setImmediate(resolve));
+  await tick();
   return { window, el };
 }
+
+test("only an explicitly authenticated startup response opens the admin", async t => {
+  for (const response of [null, new Response("static"), Response.json({ success: true }),
+    Response.json({ success: false, data: { authenticated: true } }),
+    Response.json({ success: true, data: { authenticated: false } })]) {
+    const requests = [];
+    const { el } = await openAdmin(t, async url => {
+      requests.push(url);
+      if (!response) throw new Error("offline");
+      return response;
+    });
+    assert.deepEqual(requests, ["/api/adminSession"]);
+    assert.ok(el("adminView").classList.contains("hidden"));
+    assert.ok(!el("loginView").classList.contains("hidden"));
+  }
+});
+
+test("a slow startup response cannot override a later login attempt", async t => {
+  const startup = Promise.withResolvers();
+  const login = Promise.withResolvers();
+  const requests = [];
+  const { window, el } = await openAdmin(t, async (url, options) => {
+    requests.push({ url, options });
+    return options.method === "POST" ? login.promise : startup.promise;
+  });
+  el("adminToken").value = "test";
+  el("loginForm").dispatchEvent(new window.Event("submit"));
+  assert.equal(el("adminToken").value, "");
+  login.resolve(Response.json({ success: false, error: "Unauthorized" }, { status: 401 }));
+  await tick();
+  startup.resolve(Response.json({ success: true, data: { authenticated: true } }));
+  await tick();
+  assert.equal(requests.length, 2);
+  for (const { url, options } of requests) {
+    assert.equal(url, "/api/adminSession");
+    assert.equal(options.mode, "same-origin");
+    assert.equal(options.credentials, "same-origin");
+    assert.equal(options.redirect, "error");
+  }
+  assert.ok(el("adminView").classList.contains("hidden"));
+  assert.match(el("loginStatus").textContent, /口令错误/);
+});
+
+test("unconfirmed article saves and failed logout keep the current draft", async t => {
+  let response;
+  const requests = [];
+  const { window, el } = await openAdmin(t, async (url, options) => {
+    requests.push({ url, options });
+    if (options.method) return response;
+    return Response.json({ success: true, data: url === "/api/adminSession"
+      ? { authenticated: true } : url.endsWith("categories") ? { categories: ["Essay"] } : [] });
+  });
+  assert.ok(!el("adminView").classList.contains("hidden"));
+  el("newPostBtn").click();
+  el("title").value = "Draft";
+  el("content").value = "Still editing";
+  for (response of [new Response("static"), Response.json({ data: {} }), Response.json({ success: true, data: {} })]) {
+    el("editorForm").dispatchEvent(new window.Event("submit"));
+    await tick();
+    assert.equal(requests.at(-1).url, "/api/adminArticles");
+    assert.equal(requests.at(-1).options.redirect, "error");
+    assert.equal(window.storedDraft()?.content, "Still editing");
+    assert.doesNotMatch(el("editorStatus").textContent, /已提交/);
+  }
+  window.confirm = () => true;
+  response = new Response("static");
+  el("logoutBtn").click();
+  await tick();
+  assert.equal(requests.at(-1).options.method, "DELETE");
+  assert.ok(!el("adminView").classList.contains("hidden"));
+  assert.equal(window.storedDraft()?.content, "Still editing");
+  response = Response.json({ success: true });
+  el("logoutBtn").click();
+  await tick();
+  assert.ok(el("adminView").classList.contains("hidden"));
+  assert.equal(window.storedDraft(), null);
+  assert.equal(el("content").value, "");
+  assert.equal(window.hasUnsavedArticle(), false);
+});
+
+test("settings retain local edits on conflict and send the version last read or saved", async t => {
+  let current = { title: "Old", nav: {}, version: "first" };
+  const writes = [];
+  const { window, el } = await openAdmin(t, async (url, options) => {
+    if (url === "/api/adminSession") return { ok: false };
+    if (url !== "/api/adminSettings") throw new Error("Unexpected endpoint");
+    if (options.method === "POST") {
+      const payload = JSON.parse(options.body);
+      writes.push(payload);
+      if (payload.version !== current.version) {
+        return Response.json({ success: false, error: "Conflict" }, { status: 409 });
+      }
+      current = { ...payload.settings, version: "saved" };
+    }
+    return Response.json({ success: true, data: current });
+  });
+  window.showAdmin();
+  el("settingsViewBtn").click();
+  await tick();
+  const save = async () => {
+    el("settingsForm").dispatchEvent(new window.Event("submit"));
+    await tick();
+  };
+  current = { title: "Edited elsewhere", nav: {}, version: "second" };
+  el("settingTitle").value = "Local changes";
+  await save();
+  assert.equal(writes[0].version, "first");
+  assert.equal(writes[0].settings.title, "Local changes");
+  assert.match(el("settingsStatus").textContent, /Conflict/);
+  window.confirm = () => false;
+  el("refreshBtn").click();
+  await tick();
+  assert.equal(el("settingTitle").value, "Local changes");
+  window.confirm = () => true;
+  el("reloadSettingsBtn").click();
+  await tick();
+  assert.equal(el("settingTitle").value, "Edited elsewhere");
+  el("settingTitle").value = "Merged";
+  await save();
+  assert.equal(el("settingTitle").value, "Merged");
+  await save();
+  assert.deepEqual(writes.map(write => write.version), ["first", "second", "saved"]);
+});
+
+test("edits made while publishing keep the newly returned article version", async t => {
+  const pending = Promise.withResolvers();
+  const { window, el } = await openAdmin(t, async (url, options) => {
+    if (url === "/api/adminSession") return { ok: false };
+    if (options.method === "POST") return pending.promise;
+    return Response.json({ success: true, data: url.endsWith("categories") ? { categories: [] } : [] });
+  });
+  window.showAdmin();
+  el("newPostBtn").click();
+  el("title").value = "Draft";
+  el("content").value = "Submitted";
+  const saved = { ...window.articleFormValues(), filePath: "source/_posts/2026-03-20-draft.md", sha: "new" };
+  el("editorForm").dispatchEvent(new window.Event("submit"));
+  el("content").value = "Next edit";
+  pending.resolve(Response.json({ success: true, data: saved }));
+  await tick();
+  assert.equal(el("content").value, "Next edit");
+  assert.equal(window.storedDraft()?.content, "Next edit");
+  assert.equal(window.storedDraft().filePath, saved.filePath);
+  assert.equal(window.storedDraft().sha, saved.sha);
+});
+
+const original = { filePath: "source/_posts/2026-01-01-first.md", sha: "first", title: "First", content: "Body" };
+const success = data => Response.json({ success: true, data });
+const cover = { path: "source/images/covers/custom/first.gif", url: "/images/covers/custom/first.gif" };
+
+function selectFile(window, input, file) {
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  input.dispatchEvent(new window.Event("change"));
+}
+
+test("a delayed delete, upload or import cannot change another article", async t => {
+  const pending = Promise.withResolvers();
+  let uploads = 0;
+  const { window, el } = await openAdmin(t, async (url, options) => {
+    if (url === "/api/adminSession") return { ok: false };
+    if (url === "/api/adminUpload") { uploads++; await pending.promise; return success(cover); }
+    if (options.method === "DELETE") { await pending.promise; return success(); }
+    return success(url.endsWith("categories") ? {} : []);
+  });
+  window.showAdmin();
+  window.showEditor(original);
+  window.confirm = () => true;
+  window.readFileAsDataUrl = async () => "data:image/gif;base64,R0lGODlh";
+  selectFile(window, el("coverFile"), { name: "first.gif" });
+  selectFile(window, el("markdownFile"), { text: () => pending.promise });
+  await tick();
+  assert.equal(uploads, 1);
+  el("deleteBtn").click();
+  el("newPostBtn").click();
+  el("content").value = "Next article";
+  window.persistDraftNow();
+  const previousCover = el("coverUrl").value;
+  pending.resolve("First article");
+  await tick();
+  assert.equal(el("coverUrl").value, previousCover);
+  assert.equal(el("content").value, "Next article");
+  assert.equal(window.storedDraft()?.content, "Next article");
+  assert.ok(!el("editorForm").classList.contains("hidden"));
+});
+
+test("an upload can finish after saving a revision of the same article", async t => {
+  const pending = Promise.withResolvers();
+  const { window, el } = await openAdmin(t, async (url, options) => {
+    if (url === "/api/adminSession") return { ok: false };
+    if (url === "/api/adminUpload") return pending.promise;
+    if (options.method === "POST") return success({ ...original, sha: "saved" });
+    return success(url.endsWith("categories") ? {} : []);
+  });
+  window.showAdmin();
+  window.showEditor(original);
+  window.readFileAsDataUrl = async () => "data:image/gif;base64,R0lGODlh";
+  selectFile(window, el("coverFile"), { name: "first.gif" });
+  el("editorForm").dispatchEvent(new window.Event("submit"));
+  await tick();
+  pending.resolve(success(cover));
+  await tick();
+  assert.equal(el("coverUrl").value, cover.url);
+  assert.equal(window.articleFormValues().sha, "saved");
+  assert.ok(window.hasUnsavedArticle());
+});
+
+test("logout releases cached settings and ignores outstanding draft recovery", async t => {
+  const pending = Promise.withResolvers();
+  let title = "Old";
+  const { window, el } = await openAdmin(t, async (url, options) => {
+    if (url === "/api/adminSession") return options.method === "DELETE" ? success() : { ok: false };
+    if (url === "/api/adminSettings") return success({ title, version: title, nav: {} });
+    return pending.promise;
+  });
+  window.showAdmin();
+  await window.showSettingsView();
+  assert.equal(el("settingTitle").value, title);
+  window.showPostsView();
+  window.showEditor(original);
+  el("content").value = "Draft";
+  window.persistDraftNow();
+  window.closeEditor();
+  const restoring = window.restoreSessionDraft();
+  el("logoutBtn").click();
+  await tick();
+  pending.resolve(success(original));
+  await restoring;
+  assert.ok(el("restoreDraftBtn").classList.contains("hidden"));
+  assert.equal(window.storedDraft(), null);
+  title = "New";
+  window.showAdmin();
+  await window.showSettingsView();
+  assert.equal(el("settingTitle").value, title);
+});
 
 test("login distinguishes authentication errors from unavailable services and rate limits", async t => {
   let response;
@@ -58,7 +293,7 @@ test("protection suggestions stay local until saved and logout clears the draft"
     assert.equal(url, "/api/adminComments?view=protection");
     const body = options.body && JSON.parse(options.body);
     if (body) writes.push(body);
-    return { ok: true, json: async () => ({ data: { words: body?.words || ["existing"] } }) };
+    return Response.json({ success: true, data: { words: body?.words || ["existing"] } });
   });
   assert.equal(el("reviewWords").value, "");
   const toggled = () => new Promise(resolve => el("commentProtection").addEventListener("toggle", resolve, { once: true }));

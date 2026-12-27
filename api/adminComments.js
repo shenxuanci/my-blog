@@ -110,8 +110,10 @@ async function findComment(id) {
 
 async function handlePatch(body) {
   const id = assertCommentId(body?.id);
-  const action = String(body?.action || '');
-  if (!Object.hasOwn(ACTIONS, action)) throw createHttpError(400, 'Invalid comment action');
+  const action = body.action;
+  if (typeof action !== 'string' || !Object.hasOwn(ACTIONS, action)) {
+    throw createHttpError(400, 'Invalid comment action');
+  }
   const { comment } = await findComment(id);
   if (comment.rid && (action === 'pin' || action === 'unpin')) {
     throw createHttpError(400, 'Replies cannot be pinned');
@@ -134,8 +136,8 @@ async function handleDelete(body) {
     throw createHttpError(409, 'Delete replies first or hide the comment thread');
   }
   const result = await callTwikoo('COMMENT_DELETE_FOR_ADMIN', { id });
-  if (!Number.isSafeInteger(result.deleted) || result.deleted < 1) {
-    throw createHttpError(502, 'Twikoo returned an invalid deletion result');
+  if (result.deleted !== 1) {
+    throw createHttpError(502, '无法确认只删除了指定评论，请刷新核对');
   }
   return { id };
 }
