@@ -18,6 +18,11 @@ async function openAdmin(t, fetch) {
   const el = id => window.document.getElementById(id);
   window.fetch = fetch;
   for (const script of window.document.scripts) {
+    // Hexo generates this script from published posts. This fixture has none.
+    if (script.getAttribute("src") === "/js/post-links.js") {
+      window.AoiPostLinks = { legacy: {}, aliases: {} };
+      continue;
+    }
     window.eval(script.src ? await readFile(new URL("../source" + new URL(script.src).pathname, import.meta.url), "utf8")
       : script.textContent);
   }
@@ -375,6 +380,21 @@ test("comment paths map through legacy Twikoo paths, permalinks, and the guestbo
   });
 });
 
+test("comment targets follow built post URLs and preserve explicit permalinks", () => {
+  const index = tools.buildArticleIndex([
+    { filePath: "source/_posts/2026-04-01-sql.md", date: "2026-04-01", title: "SQL", twikooPath: "article_sql" },
+    { filePath: "source/_posts/2026-04-01-fixed.md", permalink: "/2026/04/01/fixed/", title: "Fixed" },
+  ], {
+    "/2026/04/01/sql/": "/2026/03/31/sql/",
+    "/2026/04/01/fixed/": "/2026/03/31/fixed/",
+  });
+  for (const path of ["article_sql", "/2026/04/01/sql/", "/2026/03/31/sql/"]) {
+    assert.deepEqual(tools.resolveCommentTarget({ path, id: "reply" }, index),
+      { label: "SQL", url: "/2026/03/31/sql/#reply" });
+  }
+  assert.equal(index["/2026/04/01/fixed/"].path, "/2026/04/01/fixed/");
+});
+
 test("comment pagination clamps to the last available page", () => {
   assert.equal(tools.commentPageForTotal(3, 20, 39), 2);
   assert.equal(tools.commentPageForTotal(2, 20, 0), 1);
@@ -386,6 +406,7 @@ test("admin comment UI is lazy, uses safe DOM rendering, and loads its helper", 
   assert.match(html, /id="commentsViewBtn"[^>]*>评论管理</);
   assert.match(html, /id="commentsView"[^>]*class="[^\"]*hidden/);
   assert.match(html, /<script src="\/admin\/comment-tools\.js"><\/script>/);
+  assert.ok(html.indexOf('src="/js/post-links.js"') >= 0);
   assert.match(html, /function renderComments\(\)/);
   assert.match(html, /commentText\.textContent\s*=\s*comment\.text/);
   assert.doesNotMatch(html, /comment(?:Text|Content)\.innerHTML\s*=/);

@@ -70,15 +70,18 @@
     return `/${match[1]}/${match[2]}/${match[3]}/${slug}/`;
   }
 
-  function buildArticleIndex(articles) {
+  function buildArticleIndex(articles, aliases = globalThis.AoiPostLinks?.aliases) {
     const byCommentPath = Object.create(null);
     for (const article of Array.isArray(articles) ? articles : []) {
       const path = publicPath(article);
       if (!path) continue;
-      const entry = { label: String(article.title || path), path };
+      const canonical = !article.permalink && aliases && Object.hasOwn(aliases, path)
+        ? aliases[path] : path;
+      const entry = { label: String(article.title || path), path: canonical };
       const legacy = String(article.twikooPath || '');
       if (legacy) byCommentPath[legacy] = entry;
       byCommentPath[path] = entry;
+      byCommentPath[canonical] = entry;
     }
     return byCommentPath;
   }

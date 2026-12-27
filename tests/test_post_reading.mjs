@@ -485,6 +485,48 @@ test("the deleted essay URL permanently redirects to the current essay URL", () 
   });
 });
 
+test("filename dates resolve to generated posts without changing real routes or comment anchors", async () => {
+  const source = await readFile(new URL("../scripts/post-aliases.js", import.meta.url), "utf8");
+  const posts = [
+    { source: "_posts/2026-04-01-sql.md", path: "2026/03/31/sql/", old_id: "article_sql" },
+    { source: "_posts/2026-04-01-taken.md", path: "/2026/03/31/taken/" },
+    { source: "_posts/2026-04-01-missing.md", path: "2026/03/31/missing/", old_id: "article_missing" },
+    { source: "_posts/2026-04-01-fixed.md", path: "/2026/03/31/fixed/", __permalink: "/2026/03/31/fixed/", old_id: "article_fixed" },
+    { source: "_posts/2026-04-01-other.md", path: "2026/03/31/sql/" },
+    { source: "_posts/2026-04-01-site.md", path: "//example.org/site/", old_id: "article_external" },
+  ];
+  const existing = ["2026/03/31/sql/index.html", "2026/04/01/taken/index.html",
+    "2026/03/31/taken/index.html", "2026/03/31/fixed/index.html", "//example.org/site/index.html"];
+  const aliases = new Map();
+  const hexo = {
+    extend: { filter: { register(name, run) { assert.equal(name, "after_generate"); run(); } } },
+    locals: { get: () => posts },
+    route: { list: () => existing, set: (path, data) => aliases.set(path, data) },
+  };
+  vm.runInNewContext(source, { hexo });
+  assert.deepEqual([...aliases.keys()], ["2026/04/01/sql/index.html", "js/post-links.js"]);
+  const html = aliases.get("2026/04/01/sql/index.html");
+  assert.ok(html.includes('rel="canonical" href="/2026/03/31/sql/"'));
+  assert.ok(html.includes('content="0;url=/2026/03/31/sql/"'));
+  let target;
+  vm.runInNewContext(/<script>(.*?)<\/script>/.exec(html)[1], {
+    location: { search: "?from=legacy", hash: "#comment", replace(url) { target = url; } },
+  });
+  assert.equal(target, "/2026/03/31/sql/?from=legacy#comment");
+
+  const window = { location: { hash: "#article_sql", replace(url) { target = url; } } };
+  vm.runInNewContext(aliases.get("js/post-links.js"), { window });
+  assert.deepEqual(JSON.parse(JSON.stringify(window.AoiPostLinks)), {
+    aliases: { "/2026/04/01/sql/": "/2026/03/31/sql/" },
+    legacy: { article_sql: "/2026/03/31/sql/", article_fixed: "/2026/03/31/fixed/" },
+  });
+  assert.ok(legacyArticlesHtml.includes('src="/js/post-links.js"'));
+  vm.runInNewContext(/<script>([\s\S]*?)<\/script>/.exec(legacyArticlesHtml)[1], { window });
+  assert.equal(target, "/2026/03/31/sql/");
+  posts.push({ ...posts[0] });
+  assert.throws(() => vm.runInNewContext(source, { hexo }), /Duplicate legacy/);
+});
+
 test("legacy article redirect falls back when the URL hash is malformed", () => {
   const script = /<script>([\s\S]*?)<\/script>/.exec(legacyArticlesHtml)?.[1];
   assert.ok(script);

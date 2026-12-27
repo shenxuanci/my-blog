@@ -70,7 +70,8 @@
 - 文章 URL 使用 `/:year/:month/:day/:title/`；后台新文章写入显式 `permalink`，避免构建时区改变 URL。
 - 主动修改日期时只更新永久链接的日期段并保留稳定 slug；普通编辑保留旧文章现有链接。
 - 迁移文章的 `old_id` 与 `twikooPath` 维持旧链接和历史评论关联，不能随意删除或改写。
-- 旧 `/articles.html#article_id` 链接由 `source/articles.html` 跳转到新地址。
+- `scripts/post-aliases.js` 按已生成的文章路由输出 `/js/post-links.js`，供 `/articles.html#article_id` 和后台评论定位。旧 ID 必须唯一。
+- UTC 构建时，无显式永久链接的旧文章可能比文件名日期早一天。构建脚本只为缺失的同名文件日期路径生成静态跳转页，保留查询参数和评论锚点。不要批量修改旧文章或切换全站时区，原因见 [ADR 0011](adr/0011-admin-published-posts-pin-permalink.md)。修改跳转后分别按 UTC 和上海时区构建，核对跳转目标、站点地图与评论路径。
 
 迁移过程和已退役工具见 [Hexo 迁移记录](archive/2026-06-18-hexo-fluid-migration.md)。
 

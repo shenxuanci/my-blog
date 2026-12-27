@@ -142,6 +142,11 @@ test('a stale unauthorized response cannot close a newer admin session', async t
     return Response.json({ success: false }, { status: 401 });
   };
   for (const script of window.document.scripts) {
+    // Hexo generates this script from published posts. This fixture has none.
+    if (script.getAttribute('src') === '/js/post-links.js') {
+      window.AoiPostLinks = { legacy: {}, aliases: {} };
+      continue;
+    }
     window.eval(script.src ? await source(script.src.split('/').pop()) : script.textContent);
   }
   await tick();
